@@ -61,7 +61,8 @@ jobs:
         run: |
           set -euo pipefail
           BT=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)
-          OUT=apk-inspect.txt
+          mkdir -p dist
+          OUT=dist/apk-inspect.txt
           : > "$OUT"
           for APK in app/build/outputs/apk/release/*.apk app/build/outputs/apk/debug/*.apk; do
             echo "=== $APK" >> "$OUT"
@@ -83,13 +84,19 @@ jobs:
             "$APKSIGNER" verify --print-certs "$APK" | head -3
           done
 
+      - name: Stage the APKs
+        run: |
+          set -euo pipefail
+          mkdir -p dist
+          cp app/build/outputs/apk/release/app-arm64-v8a-release.apk dist/mpvKt-release-arm64-v8a.apk
+          cp app/build/outputs/apk/release/app-armeabi-v7a-release.apk dist/mpvKt-release-armeabi-v7a.apk
+          cp app/build/outputs/apk/debug/app-arm64-v8a-debug.apk dist/mpvKt-debug-arm64-v8a.apk
+          ls -l dist
+
       - uses: actions/upload-artifact@v4
         with:
           name: mpvkt-apks
-          path: |
-            app/build/outputs/apk/release/*.apk
-            app/build/outputs/apk/debug/*.apk
-            apk-inspect.txt
+          path: dist
 
   release:
     name: Publish release
@@ -110,9 +117,9 @@ jobs:
         run: |
           set -euo pipefail
           TAG="$GITHUB_REF_NAME"
-          ARM64=apks/release/app-arm64-v8a-release.apk
-          ARMV7=apks/release/app-armeabi-v7a-release.apk
-          DBG=apks/debug/app-arm64-v8a-debug.apk
+          ARM64=apks/mpvKt-release-arm64-v8a.apk
+          ARMV7=apks/mpvKt-release-armeabi-v7a.apk
+          DBG=apks/mpvKt-debug-arm64-v8a.apk
           SHA_ARM64=$(sha256sum "$ARM64" | cut -d' ' -f1)
           SHA_ARMV7=$(sha256sum "$ARMV7" | cut -d' ' -f1)
           SHA_DBG=$(sha256sum "$DBG" | cut -d' ' -f1)
@@ -128,7 +135,9 @@ jobs:
             echo "| mpvKt-$TAG-armeabi-v7a.apk | \`$SHA_ARMV7\` |"
             echo "| mpvKt-$TAG-arm64-v8a-debug.apk | \`$SHA_DBG\` |"
             echo
-            echo "Release package: \`live.mehiz.mpvkt\`. Debug package: \`live.mehiz.mpvkt.debug\` (installs beside it)."
+            echo "Release package: \`io.github.rahul482694.mpvkt\` - its own id, so it installs beside an F-Droid or Play mpvKt instead of replacing it. Debug package: \`io.github.rahul482694.mpvkt.debug\`."
+            echo
+            echo "Launcher label: mpvKt. Android 7.0+ (minSdk 24), arm64-v8a and armeabi-v7a."
             echo
             echo "Built from \`$GITHUB_SHA\`. Fork of [abdallahmehiz/mpvKt](https://github.com/abdallahmehiz/mpvKt) (Apache-2.0), plus a Wyzie Subs subtitle search in the player's subtitle sheet."
           } > notes.md
