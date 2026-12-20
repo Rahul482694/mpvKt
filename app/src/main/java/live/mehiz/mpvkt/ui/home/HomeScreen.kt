@@ -82,10 +82,9 @@ object HomeScreen : Screen {
         verticalArrangement = Arrangement.Center,
       ) {
         val uri = rememberTextFieldState()
-        var isUrlValid by remember { mutableStateOf(true) }
-        LaunchedEffect(uri.text) {
-          isUrlValid = uri.text.isNotEmpty() || isURLValid(uri.text.toString())
-        }
+        // An empty box is neutral: only flag a protocol problem once something is typed.
+        val urlText = uri.text.toString()
+        val isUrlValid = urlText.isBlank() || isURLValid(urlText)
         OutlinedTextField(
           state = uri,
           label = { Text(stringResource(R.string.home_url_input_label)) },
