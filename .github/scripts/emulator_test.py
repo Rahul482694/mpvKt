@@ -104,7 +104,11 @@ def check_no_overflow(name):
         if not (node.get("text") or "").strip():
             continue
         b = bounds(node)
-        if len(b) == 4 and (b[0] < 0 or b[1] < 0 or b[2] > width or b[3] > height):
+        # Player is landscape while `wm size` reports portrait dimensions.
+        fits = (b[2] <= width and b[3] <= height) or (
+            b[2] <= height and b[3] <= width
+        )
+        if len(b) == 4 and (b[0] < 0 or b[1] < 0 or not fits):
             bad.append((node.get("text"), b))
     record(f"{name}: no text out of bounds", not bad, str(bad[:3]))
 
@@ -264,11 +268,17 @@ def main():
         record("tap media opens player", "PlayerActivity" in activities)
         # Show controls if hidden, then open the subtitles sheet
         # (decoder, [chapters], subtitles, audio track, more).
+        tree = dump("player-fullscreen-tip")
+        got_it = find(tree, text="GOT IT")
+        if got_it is not None:
+            tap_node(got_it)
+            time.sleep(2)
         tree = dump("player-controls")
         top = small_top_clickables(tree)
         if len(top) < 4:
             width, height = screen_size()
-            adb("shell", "input", "tap", str(width // 2), str(height // 3))
+            # Player is landscape: centre of the swapped dimensions.
+            adb("shell", "input", "tap", str(height // 2), str(width // 2))
             time.sleep(2)
             tree = dump("player-controls")
             top = small_top_clickables(tree)
