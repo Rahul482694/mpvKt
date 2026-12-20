@@ -49,9 +49,17 @@ def find(tree, text=None, desc=None, contains=False):
     for node in nodes(tree):
         value = node.get("text") or ""
         description = node.get("content-desc") or ""
-        if text and (text in value if contains else value == text):
+        if text and (
+            text.casefold() in value.casefold()
+            if contains
+            else value.casefold() == text.casefold()
+        ):
             return node
-        if desc and (desc in description if contains else description == desc):
+        if desc and (
+            desc.casefold() in description.casefold()
+            if contains
+            else description.casefold() == desc.casefold()
+        ):
             return node
     return None
 
@@ -166,16 +174,23 @@ def main():
             time.sleep(2)
             record("permission deny keeps prompt", find(dump("home-denied"), text="Allow access") is not None)
             tap_text("home-denied", "Allow access", wait=3)
-        tree = dump("permission-dialog-2")
-        allow = (
-            find(tree, text="Allow all")
-            or find(tree, text="Allow")
-            or find(tree, text="While using the app")
-            or find(tree, text="Only this time")
-        )
-        if allow is not None:
+        granted = False
+        # Android asks separately for audio and photos/videos; handle each
+        # sequential dialog (buttons are uppercase in the UI hierarchy).
+        for attempt in range(4):
+            tree = dump(f"permission-dialog-{attempt + 2}")
+            allow = (
+                find(tree, text="Allow all")
+                or find(tree, text="Allow")
+                or find(tree, text="While using the app")
+                or find(tree, text="Only this time")
+            )
+            if allow is None:
+                break
             tap_node(allow)
-            time.sleep(4)
+            granted = True
+            time.sleep(3)
+        if granted:
             record("permission grant accepted", True)
         else:
             # Already granted by the harness.
