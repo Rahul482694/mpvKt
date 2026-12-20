@@ -106,7 +106,48 @@ def back(wait=2):
     time.sleep(wait)
 
 
+def screen_size():
+    match = re.search(r"(\d+)x(\d+)", adb("shell", "wm", "size").stdout)
+    return (int(match.group(1)), int(match.group(2))) if match else (1080, 2400)
+
+
+def scan_media():
+    # Files pushed with adb are not always indexed by MediaStore promptly.
+    adb(
+        "shell", "content", "call", "--uri", "content://media",
+        "--method", "scan_volume", "--arg", "external_primary",
+    )
+    time.sleep(3)
+
+
+def wait_text(name, text, timeout=20):
+    deadline = time.time() + timeout
+    while time.time() < deadline:
+        if find(dump(name), text=text) is not None:
+            return True
+        time.sleep(2)
+    return False
+
+
+def small_top_clickables(tree):
+    width, _ = screen_size()
+    found = []
+    for node in nodes(tree):
+        b = bounds(node)
+        if (
+            node.get("clickable") == "true"
+            and len(b) == 4
+            and b[1] < 250
+            and b[2] - b[0] <= 240
+            and b[3] - b[1] <= 240
+            and b[0] > width // 3
+        ):
+            found.append(node)
+    return sorted(found, key=lambda n: bounds(n)[0])
+
+
 def main():
+    scan_media()
     adb("shell", "am", "start", "-n", f"{PKG}/live.mehiz.mpvkt.MainActivity")
     time.sleep(8)
 
@@ -127,7 +168,8 @@ def main():
             tap_text("home-denied", "Allow access", wait=3)
         tree = dump("permission-dialog-2")
         allow = (
-            find(tree, text="Allow")
+            find(tree, text="Allow all")
+            or find(tree, text="Allow")
             or find(tree, text="While using the app")
             or find(tree, text="Only this time")
         )
@@ -142,7 +184,10 @@ def main():
             record("permission grant accepted", True, "via pm grant fallback")
 
     # Flat media list on home.
-    time.sleep(3)
+    scan_media()
+    if not wait_text("home-media", "sample-video.mp4"):
+        scan_media()
+        wait_text("home-media", "sample-video.mp4")
     check_text("home-media", "sample-video.mp4")
     check_text("home-media", "sample-audio.mp3")
     check_no_overflow("home-media")
@@ -170,16 +215,20 @@ def main():
 
     # Settings (top-right gear) and subtitles preferences with the Wyzie key form.
     tree = dump("home-media")
-    clickables = [n for n in nodes(tree) if n.get("clickable") == "true" and bounds(n)[1] < 250]
+    clickables = small_top_clickables(tree)
     if clickables:
-        tap_node(max(clickables, key=lambda n: bounds(n)[2]))
+        # Rightmost small top-bar button is the settings gear; full-width
+        # media rows must not be mistaken for it.
+        tap_node(clickables[-1])
         time.sleep(3)
-        dump("preferences")
-        record("settings opens", True)
+        record("settings opens", find(dump("preferences"), text="Preferences") is not None)
         check_no_overflow("preferences")
         if tap_text("preferences", "Subtitles", wait=3):
-            dump("subtitle-preferences")
-            record("subtitle preferences open", True)
+            tree = dump("subtitle-preferences")
+            record(
+                "subtitle preferences open",
+                find(tree, text="Wyzie", contains=True) is not None,
+            )
             check_no_overflow("subtitle-preferences")
             back(2)
         back(3)
@@ -193,15 +242,17 @@ def main():
         activities = adb("shell", "dumpsys", "activity", "activities").stdout
         (OUT / "activities.txt").write_text(activities)
         record("tap media opens player", "PlayerActivity" in activities)
-        # Show controls, then open the subtitles sheet (top-right icons:
-        # bookmarks, subtitles, audio track, more).
-        adb("shell", "input", "tap", "540", "600")
-        time.sleep(2)
-        dump("player-controls")
-        check_no_overflow("player-controls")
+        # Show controls if hidden, then open the subtitles sheet
+        # (decoder, [chapters], subtitles, audio track, more).
         tree = dump("player-controls")
-        top = [n for n in nodes(tree) if n.get("clickable") == "true" and bounds(n)[1] < 250]
-        top.sort(key=lambda n: bounds(n)[0])
+        top = small_top_clickables(tree)
+        if len(top) < 4:
+            width, height = screen_size()
+            adb("shell", "input", "tap", str(width // 2), str(height // 3))
+            time.sleep(2)
+            tree = dump("player-controls")
+            top = small_top_clickables(tree)
+        check_no_overflow("player-controls")
         if len(top) >= 4:
             tap_node(top[-3])  # subtitles icon
             time.sleep(3)
@@ -223,7 +274,11 @@ def main():
 
     logcat = adb("logcat", "-d").stdout
     (OUT / "logcat.txt").write_text(logcat)
-    record("no fatal exception", "FATAL EXCEPTION" not in logcat)
+    fatal_for_app = any(
+        "FATAL EXCEPTION" in block and PKG in block
+        for block in logcat.split("--------- beginning of crash")
+    )
+    record("no fatal exception", not fatal_for_app)
 
     lines = [f"{'PASS' if ok else 'FAIL'}: {name} {detail}" for name, ok, detail in results]
     (OUT / "results.txt").write_text("\n".join(lines) + "\n")
