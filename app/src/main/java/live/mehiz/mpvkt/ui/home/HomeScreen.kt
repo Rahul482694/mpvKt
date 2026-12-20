@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.text.input.rememberTextFieldState
 import androidx.compose.material.icons.Icons
@@ -78,9 +79,16 @@ object HomeScreen : Screen {
         modifier = Modifier
           .fillMaxSize()
           .padding(padding),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.Center,
       ) {
+        // All media files, flat, directly on the home screen.
+        MediaLibrary(modifier = Modifier.weight(1f))
+        Column(
+          modifier = Modifier
+            .fillMaxWidth()
+            .padding(MaterialTheme.spacing.medium),
+          horizontalAlignment = Alignment.CenterHorizontally,
+          verticalArrangement = Arrangement.spacedBy(MaterialTheme.spacing.smaller),
+        ) {
         val uri = rememberTextFieldState()
         // An empty box is neutral: only flag a protocol problem once something is typed.
         val urlText = uri.text.toString()
@@ -140,6 +148,7 @@ object HomeScreen : Screen {
             Icon(Icons.Default.FolderOpen, null)
             Text(text = stringResource(R.string.home_open_file_picker))
           }
+        }
         }
       }
     }

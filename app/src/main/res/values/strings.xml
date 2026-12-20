@@ -14,6 +14,10 @@
     <string name="home_open_url">Open url</string>
     <string name="home_url_input_label">URL</string>
     <string name="home_invalid_protocol">Invalid protocol</string>
+    <string name="home_media_permission">Allow access to show all your media files here.</string>
+    <string name="home_media_allow_access">Allow access</string>
+    <string name="home_media_empty">No media files found.</string>
+    <string name="home_media_error">Could not load media files.</string>
 
     <string name="pref_preferences">Preferences</string>
 
