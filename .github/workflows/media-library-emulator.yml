@@ -40,7 +40,9 @@ jobs:
         run: ./gradlew --no-daemon --stacktrace assembleDebug
 
       - name: Install ffmpeg
-        run: sudo apt-get update && sudo apt-get insta
+        run: |
+            sudo apt-get update
+            sudo apt-get install -y ffmpeg
         
       - name: Make sample media
         run: |
