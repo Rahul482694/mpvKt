@@ -25,7 +25,9 @@ android {
   compileSdk = 37
 
   defaultConfig {
-    applicationId = "live.mehiz.mpvkt"
+    // Its own id under Rahul's name, so this build installs beside an F-Droid or Play mpvKt
+    // instead of replacing it. The Kotlin namespace stays upstream's.
+    applicationId = "io.github.rahul482694.mpvkt"
     minSdk = 24
     targetSdk = 36
     versionCode = 1
