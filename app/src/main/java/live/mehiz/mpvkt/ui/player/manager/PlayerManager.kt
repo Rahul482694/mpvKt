@@ -5,6 +5,7 @@ import `is`.xyz.mpv.MPV
 import kotlinx.coroutines.CoroutineScope
 import live.mehiz.mpvkt.database.entities.CustomButtonEntity
 import live.mehiz.mpvkt.di.AppGraph
+import live.mehiz.mpvkt.subs.WyzieSubtitles
 
 class PlayerManager(private val mpv: MPV, context: Context, graph: AppGraph, scope: CoroutineScope) {
   val playback = PlaybackState(mpv, context, graph.playerPreferences, graph.json, scope)
@@ -14,6 +15,7 @@ class PlayerManager(private val mpv: MPV, context: Context, graph: AppGraph, sco
   val video = VideoSettings(mpv, graph.decoderPreferences, graph.advancedPreferences, graph.playerPreferences, scope)
   val lua = LuaManager(mpv, playback, graph.playerPreferences, scope)
   val thumbnailer = Thumbnailer(mpv, context, graph.decoderPreferences, scope)
+  val wyzie = WyzieSubtitles(context, graph.subtitlesPreferences, tracks, graph.json)
 
   fun keypress(keyCode: String) {
     mpv.command("keypress", keyCode)

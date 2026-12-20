@@ -12,6 +12,7 @@ import live.mehiz.mpvkt.preferences.AudioChannels
 import live.mehiz.mpvkt.ui.player.Decoder
 import live.mehiz.mpvkt.ui.player.Panels
 import live.mehiz.mpvkt.ui.player.Sheets
+import live.mehiz.mpvkt.subs.WyzieSubtitles
 import live.mehiz.mpvkt.ui.player.TrackNode
 import live.mehiz.mpvkt.ui.player.controls.components.sheets.AudioTracksSheet
 import live.mehiz.mpvkt.ui.player.controls.components.sheets.ChaptersSheet
@@ -19,6 +20,7 @@ import live.mehiz.mpvkt.ui.player.controls.components.sheets.DecodersSheet
 import live.mehiz.mpvkt.ui.player.controls.components.sheets.MoreSheet
 import live.mehiz.mpvkt.ui.player.controls.components.sheets.PlaybackSpeedSheet
 import live.mehiz.mpvkt.ui.player.controls.components.sheets.SubtitlesSheet
+import live.mehiz.mpvkt.ui.player.controls.components.sheets.WyzieSubtitlesSheet
 
 @Composable
 fun PlayerSheets(
@@ -28,6 +30,10 @@ fun PlayerSheets(
   subtitles: ImmutableList<TrackNode>,
   onAddSubtitle: (Uri) -> Unit,
   onSelectSubtitle: (Int) -> Unit,
+  // online subtitle search (Wyzie Subs)
+  wyzie: WyzieSubtitles,
+  mediaTitle: String,
+  onOpenSheet: (Sheets) -> Unit,
   // audio sheet
   audioTracks: ImmutableList<TrackNode>,
   onAddAudio: (Uri) -> Unit,
@@ -80,8 +86,17 @@ fun PlayerSheets(
         tracks = subtitles.toImmutableList(),
         onSelect = onSelectSubtitle,
         onAddSubtitle = { subtitlesPicker.launch(arrayOf("*/*")) },
+        onOpenSubtitleDownload = { onOpenSheet(Sheets.SubtitleDownload) },
         onOpenSubtitleSettings = { onOpenPanel(Panels.SubtitleSettings) },
         onOpenSubtitleDelay = { onOpenPanel(Panels.SubtitleDelay) },
+        onDismissRequest = onDismissRequest,
+      )
+    }
+
+    Sheets.SubtitleDownload -> {
+      WyzieSubtitlesSheet(
+        wyzie = wyzie,
+        mediaTitle = mediaTitle,
         onDismissRequest = onDismissRequest,
       )
     }

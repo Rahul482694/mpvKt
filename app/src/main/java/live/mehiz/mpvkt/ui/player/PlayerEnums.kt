@@ -61,6 +61,7 @@ enum class Sheets {
   None,
   PlaybackSpeed,
   SubtitleTracks,
+  SubtitleDownload,
   AudioTracks,
   Chapters,
   Decoders,

@@ -294,4 +294,29 @@
         <item quantity="one">%1$d second</item>
         <item quantity="other">%1$d seconds</item>
     </plurals>
+
+    <!-- Wyzie Subs: online subtitle download inside the player -->
+    <string name="player_sheets_wyzie_download">Download subtitles</string>
+    <string name="player_sheets_wyzie_title">Search subtitles</string>
+    <string name="wyzie_no_key_hint">Subtitles come from Wyzie Subs. Get a free key at sub.wyzie.io/redeem and paste it here once.</string>
+    <string name="wyzie_key_label">Wyzie Subs key</string>
+    <string name="wyzie_key_supporting">Free at sub.wyzie.io/redeem (starts with wyzie-)</string>
+    <string name="wyzie_key_save">Save key</string>
+    <string name="wyzie_key_saved">Wyzie key saved</string>
+    <string name="wyzie_query_label">Movie or series title</string>
+    <string name="wyzie_find_title">Find title</string>
+    <string name="wyzie_no_titles">No titles found.</string>
+    <string name="wyzie_series">Series</string>
+    <string name="wyzie_movie">Movie</string>
+    <string name="wyzie_season">Season</string>
+    <string name="wyzie_episode">Episode</string>
+    <string name="wyzie_find_subs">Find subtitles</string>
+    <string name="wyzie_pick_another">Pick another title</string>
+    <string name="wyzie_no_subs">No subtitles found for this language.</string>
+    <string name="wyzie_download">Download</string>
+    <string name="wyzie_subtitle_loaded">Subtitle loaded</string>
+    <string name="wyzie_search_failed">Search failed</string>
+    <string name="wyzie_download_failed">Download failed</string>
+    <string name="pref_subtitles_wyzie_category">Online subtitle download</string>
+    <string name="pref_subtitles_wyzie_summary">Wyzie Subs key, used by the player to download subtitles</string>
 </resources>

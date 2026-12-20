@@ -16,6 +16,10 @@ plugins {
   alias(libs.plugins.metro)
 }
 
+// The release keystore comes from CI secrets (see .github/workflows/build.yml). Without it the
+// release build stays unsigned, so a plain local build still works.
+val keystorePath: String? = System.getenv("MPVKT_KEYSTORE")
+
 android {
   namespace = "live.mehiz.mpvkt"
   compileSdk = 37
@@ -24,8 +28,8 @@ android {
     applicationId = "live.mehiz.mpvkt"
     minSdk = 24
     targetSdk = 36
-    versionCode = 12
-    versionName = "0.1.6"
+    versionCode = 1
+    versionName = "1.0.0"
 
     vectorDrawables {
       useSupportLibrary = true
@@ -38,8 +42,20 @@ android {
     abi {
       isEnable = true
       reset()
-      include("armeabi-v7a", "arm64-v8a", "x86", "x86_64")
-      isUniversalApk = true
+      // Phones only: these two cover the fork's builds.
+      include("armeabi-v7a", "arm64-v8a")
+      isUniversalApk = false
+    }
+  }
+
+  signingConfigs {
+    if (keystorePath != null) {
+      create("release") {
+        storeFile = file(keystorePath)
+        storePassword = System.getenv("MPVKT_STORE_PASSWORD")
+        keyAlias = System.getenv("MPVKT_KEY_ALIAS")
+        keyPassword = System.getenv("MPVKT_KEY_PASSWORD")
+      }
     }
   }
 
@@ -51,6 +67,9 @@ android {
         getDefaultProguardFile("proguard-android-optimize.txt"),
         "proguard-rules.pro",
       )
+      if (keystorePath != null) {
+        signingConfig = signingConfigs.getByName("release")
+      }
     }
     create("preview") {
       initWith(getByName("release"))

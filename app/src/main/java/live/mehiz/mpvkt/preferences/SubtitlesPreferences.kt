@@ -21,6 +21,9 @@ class SubtitlesPreferences(preferenceStore: PreferenceStore) {
   val autoLoadExternal = preferenceStore.getBoolean("sub_autoload", true)
   val preferredLanguages = preferenceStore.getString("sub_preferred_languages")
 
+  // Free personal key from sub.wyzie.io/redeem, used by the in-player subtitle download.
+  val wyzieKey = preferenceStore.getString("sub_wyzie_key")
+
   val fontsFolder = preferenceStore.getString("sub_fonts_folder")
   val font = preferenceStore.getString("sub_font", "Sans Serif")
   val fontSize = preferenceStore.getInt("sub_font_size", 55)

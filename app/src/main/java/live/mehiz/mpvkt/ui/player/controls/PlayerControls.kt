@@ -603,6 +603,7 @@ private fun PlayerSheetsHost(
   val playerPreferences = App.graph.playerPreferences
   val playerManager = viewModel.playerManager
   val sheetShown by viewModel.sheetShown.collectAsState()
+  val mediaTitle by playerManager.playback.mediaTitle.collectAsState()
   val subtitles by playerManager.tracks.subtitles.collectAsState()
   val audioTracks by playerManager.tracks.audio.collectAsState()
   val sleepTimerTimeRemaining by playerManager.playback.sleepTimerRemaining.collectAsState()
@@ -618,6 +619,9 @@ private fun PlayerSheetsHost(
     subtitles = subtitles,
     onAddSubtitle = playerManager.tracks::addSubtitle,
     onSelectSubtitle = playerManager.tracks::selectSubtitle,
+    wyzie = playerManager.wyzie,
+    mediaTitle = mediaTitle,
+    onOpenSheet = onOpenSheet,
     audioTracks = audioTracks,
     onAddAudio = playerManager.tracks::addAudio,
     onSelectAudio = { playerManager.tracks.toggleAudio(it.id) },

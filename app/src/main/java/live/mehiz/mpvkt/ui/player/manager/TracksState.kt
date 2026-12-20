@@ -48,6 +48,11 @@ class TracksState(private val mpv: MPV, private val context: Context, json: Json
     mpv.command("sub-add", path, "cached")
   }
 
+  /** Loads a subtitle that already sits on disk (a downloaded one) and selects it. */
+  fun addSubtitleFile(path: String) {
+    mpv.command("sub-add", path, "select")
+  }
+
   fun addAudio(uri: Uri) {
     val url = uri.toString()
     val path = if (url.startsWith("content://")) uri.openContentFd(context) else url

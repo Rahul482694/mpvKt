@@ -1,6 +1,7 @@
 package live.mehiz.mpvkt.ui.preferences
 
 import android.content.Intent
+import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Column
@@ -13,6 +14,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.filled.Clear
 import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
@@ -21,6 +23,7 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import kotlinx.serialization.Serializable
@@ -28,6 +31,8 @@ import live.mehiz.mpvkt.App
 import live.mehiz.mpvkt.R
 import live.mehiz.mpvkt.preferences.preference.collectAsState
 import live.mehiz.mpvkt.presentation.Screen
+import live.mehiz.mpvkt.presentation.components.WyzieKeyForm
+import live.mehiz.mpvkt.ui.theme.spacing
 import live.mehiz.mpvkt.ui.utils.LocalBackStack
 import me.zhanghai.compose.preference.ProvidePreferenceLocals
 import me.zhanghai.compose.preference.SwitchPreference
@@ -101,6 +106,24 @@ object SubtitlesPreferencesScreen : Screen {
             iconButtonIcon = { Icon(Icons.Default.Clear, null) },
             onIconButtonClick = { preferences.fontsFolder.delete() },
             iconButtonEnabled = fontsFolder.isNotBlank(),
+          )
+          val wyzieKey by preferences.wyzieKey.collectAsState()
+          Text(
+            stringResource(R.string.pref_subtitles_wyzie_category),
+            style = MaterialTheme.typography.titleSmall,
+            modifier = Modifier.padding(top = MaterialTheme.spacing.medium),
+          )
+          Text(
+            stringResource(R.string.pref_subtitles_wyzie_summary),
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+          )
+          WyzieKeyForm(
+            key = wyzieKey,
+            onSave = {
+              preferences.wyzieKey.set(it.trim())
+              Toast.makeText(context, R.string.wyzie_key_saved, Toast.LENGTH_SHORT).show()
+            },
           )
           val autoloadExternal by preferences.autoLoadExternal.collectAsState()
           SwitchPreference(
