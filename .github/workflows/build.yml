@@ -66,6 +66,7 @@ jobs:
           for APK in app/build/outputs/apk/release/*.apk app/build/outputs/apk/debug/*.apk; do
             echo "=== $APK" >> "$OUT"
             "$BT/aapt2" dump badging "$APK" | head -4 >> "$OUT" || true
+            "$BT/aapt2" dump badging "$APK" | grep -E "^application-label|^launchable-activity" >> "$OUT" || true
             echo "--- manifest" >> "$OUT"
             "$BT/aapt2" dump xmltree --file AndroidManifest.xml "$APK" \
               | grep -iE "package=|versionName|versionCode|minSdkVersion|targetSdkVersion|extractNativeLibs" >> "$OUT" || true
