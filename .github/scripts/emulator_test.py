@@ -165,31 +165,36 @@ def main():
         check_text("home-no-permission", label)
     check_no_overflow("home-no-permission")
 
-    # Deny once, then grant.
-    if tap_text("home-no-permission", "Allow access", wait=3):
-        tree = dump("permission-dialog")
-        deny = find(tree, text="Don't allow") or find(tree, text="Don’t allow")
-        if deny is not None:
-            tap_node(deny)
-            time.sleep(2)
-            record("permission deny keeps prompt", find(dump("home-denied"), text="Allow access") is not None)
-            tap_text("home-denied", "Allow access", wait=3)
-        granted = False
-        # Android asks separately for audio and photos/videos; handle each
-        # sequential dialog (buttons are uppercase in the UI hierarchy).
+    # Deny once, then grant. Android asks separately for audio and
+    # photos/videos, so handle each sequential dialog. Note: ElementTree
+    # leaf elements are falsy, so never chain find() calls with `or`.
+    def tap_permission(labels, prefix):
+        tapped = False
         for attempt in range(4):
-            tree = dump(f"permission-dialog-{attempt + 2}")
-            allow = (
-                find(tree, text="Allow all")
-                or find(tree, text="Allow")
-                or find(tree, text="While using the app")
-                or find(tree, text="Only this time")
-            )
-            if allow is None:
+            tree = dump(f"{prefix}-{attempt + 1}")
+            node = None
+            for label in labels:
+                node = find(tree, text=label)
+                if node is not None:
+                    break
+            if node is None:
                 break
-            tap_node(allow)
-            granted = True
+            tap_node(node)
+            tapped = True
             time.sleep(3)
+        return tapped
+
+    if tap_text("home-no-permission", "Allow access", wait=3):
+        if tap_permission(("Don't allow", "Don’t allow"), "permission-deny"):
+            record(
+                "permission deny keeps prompt",
+                find(dump("home-denied"), text="Allow access") is not None,
+            )
+            tap_text("home-denied", "Allow access", wait=3)
+        granted = tap_permission(
+            ("Allow all", "Allow", "While using the app", "Only this time"),
+            "permission-dialog",
+        )
         if granted:
             record("permission grant accepted", True)
         else:
