@@ -67,3 +67,8 @@ run {
     }
   }
 }
+run {
+  val sdkDir = System.getenv("ANDROID_HOME") ?: System.getenv("ANDROID_SDK_ROOT")
+  val platforms = sdkDir?.let { java.io.File(it, "platforms").list()?.joinToString(",") }
+  println("::warning title=CI sdk::ANDROID_HOME=$sdkDir platforms=$platforms")
+}
