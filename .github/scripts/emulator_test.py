@@ -276,9 +276,10 @@ def main():
                 tap_node(buttons[-1])
                 time.sleep(6)
                 record("direct link opens player", True)
-                # Backing out of a failed stream can exit the app; relaunch
-                # home instead of assuming backs land there.
-                back(2)
+                # Player stays in front (fullscreen tip, failed stream);
+                # force-stop and relaunch home. Saved links persist.
+                adb("shell", "am", "force-stop", PKG)
+                time.sleep(2)
                 adb(
                     "shell", "am", "start", "-n",
                     f"{PKG}/live.mehiz.mpvkt.MainActivity",
