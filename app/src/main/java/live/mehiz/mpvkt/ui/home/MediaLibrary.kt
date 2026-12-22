@@ -37,6 +37,7 @@ import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
@@ -139,12 +140,21 @@ internal fun MediaLibrary(modifier: Modifier = Modifier) {
   }
 
   LaunchedEffect(refreshKey) {
-    playbackPositions = try {
-      App.graph.playbackStateRepository.getAllPlaybackStates()
-        .associate { it.mediaTitle to it.lastPosition }
-    } catch (_: Exception) {
-      emptyMap()
+    // Load on IO and again after the library query: on cold start the
+    // database may not be ready on first composition, which made the
+    // watched tick / progress bar vanish after an app restart even
+    // though resume still worked from the same saved state.
+    suspend fun loadPositions() {
+      playbackPositions = try {
+        withContext(Dispatchers.IO) {
+          App.graph.playbackStateRepository.getAllPlaybackStates()
+            .associate { it.mediaTitle to it.lastPosition }
+        }
+      } catch (_: Exception) {
+        playbackPositions
+      }
     }
+    loadPositions()
     if (!hasMediaPermission(context)) {
       state = MediaLibraryState.NoPermission
       return@LaunchedEffect
@@ -152,6 +162,7 @@ internal fun MediaLibrary(modifier: Modifier = Modifier) {
     state = MediaLibraryState.Loading
     state = try {
       val items = withContext(Dispatchers.IO) { queryMediaLibrary(context) }
+      loadPositions()
       if (items.isEmpty()) MediaLibraryState.Empty else MediaLibraryState.Loaded(items)
     } catch (_: Exception) {
       MediaLibraryState.Error
@@ -223,6 +234,7 @@ internal fun MediaLibrary(modifier: Modifier = Modifier) {
                 MediaLibraryCard(
                   item = item,
                   watched = isWatched(item, playbackPositions),
+                  progress = progressFraction(item, playbackPositions),
                   onClick = { HomeScreen.playFile(item.uri.toString(), context) },
                 )
               }
@@ -237,6 +249,16 @@ internal fun MediaLibrary(modifier: Modifier = Modifier) {
 // Watched rule, from the player's saved playback state (keyed by file name):
 // a state row exists and either playback finished (the player resets the
 // saved position to 0 at the end) or at least 90% was played.
+// Fraction watched (0f..1f) for the small progress bar under the title;
+// null when never started or already finished (tick shows instead).
+private fun progressFraction(item: MediaLibraryItem, positions: Map<String, Int>): Float? {
+  val lastPosition = positions[item.name] ?: return null
+  val durationMs = item.duration ?: return null
+  if (lastPosition <= 0 || durationMs <= 0) return null
+  val fraction = (lastPosition * 1000f / durationMs).coerceIn(0f, 1f)
+  return fraction.takeIf { it > 0f && it < 0.9f }
+}
+
 private fun isWatched(item: MediaLibraryItem, positions: Map<String, Int>): Boolean {
   val lastPosition = positions[item.name] ?: return false
   if (lastPosition == 0) return true
@@ -261,6 +283,7 @@ private fun MediaLibraryMessage(text: String) {
 private fun MediaLibraryCard(
   item: MediaLibraryItem,
   watched: Boolean,
+  progress: Float?,
   onClick: () -> Unit,
 ) {
   val context = LocalContext.current
@@ -347,6 +370,16 @@ private fun MediaLibraryCard(
       overflow = TextOverflow.Ellipsis,
       modifier = Modifier.padding(top = 6.dp),
     )
+    if (progress != null) {
+      LinearProgressIndicator(
+        progress = { progress },
+        modifier = Modifier
+          .fillMaxWidth()
+          .padding(top = 4.dp),
+        color = MaterialTheme.colorScheme.primary,
+        trackColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+      )
+    }
     Text(
       text = metadataLine(item),
       color = MaterialTheme.colorScheme.onSurfaceVariant,
