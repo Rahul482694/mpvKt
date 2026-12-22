@@ -7,9 +7,9 @@ This is a fork of [abdallahmehiz/mpvKt](https://github.com/abdallahmehiz/mpvKt) 
 
 ## What this fork adds
 
-- **Online subtitles from Wyzie Subs.** In the player's subtitle sheet, *Download subtitles* searches [sub.wyzie.io](https://sub.wyzie.io) for the file that is playing: the file name is cleaned into a title, Cinemeta turns it into an IMDb id (with season and episode for series), and the results show language, format, release name, hearing-impaired flag and download count. The one you pick is saved in the app's subtitle folder and loaded into mpv straight away. A free key from [sub.wyzie.io/redeem](https://sub.wyzie.io/redeem) (1,000 requests a day) goes in Preferences -> Subtitles, or in the sheet the first time it is opened.
-- **Media library home screen.** The home screen lists the videos on the device in a two-column grid with thumbnails, duration, resolution and size, with a search field and a watched tick. Pick a file and Open file picker moved to icons in the top bar.
-- **Direct links.** A floating button opens the Open URL dialog. A link can be pasted from the clipboard, network streams are resolved with yt-dlp, and recent links are saved with a *Resume at hh:mm:ss* entry that continues where playback stopped.
+- **Online subtitles from Wyzie Subs.** In the player's subtitle sheet, *Download subtitles* searches [sub.wyzie.io](https://sub.wyzie.io) for the file that is playing: the file name is cleaned into a title, Cinemeta turns it into an IMDb id (with season and episode for series), and the results show language, format, release name, hearing-impaired flag and download count. The one you pick is saved in the app-private `files/subtitles/` folder as `Movie_Name-en-<id>.srt` (language code varies), loaded into mpv straight away, not visible in a file manager, and deleted when the app is uninstalled. A free key from [sub.wyzie.io/redeem](https://sub.wyzie.io/redeem) (1,000 requests a day) goes in Preferences -> Subtitles, or in the sheet the first time it is opened.
+- **Media library home screen.** The home screen lists only the video files on the device (all video types, no audio) in a two-column grid with thumbnails, duration badges, resolution and size, and a search field. Partly watched videos show a small progress bar under the title; finished or near-finished videos show a watched tick. Both are remembered across app restarts, and tapping a video resumes where it left off. Pick a file and Open file picker moved to icons in the top bar.
+- **Direct links.** A floating button opens the Open URL dialog. If a link is already copied, it is pasted in automatically. Page links (YouTube and similar) are resolved with the bundled yt-dlp; direct media links play as-is. Previously added links are saved under *Recent links* with a *Resume at hh:mm:ss* entry that continues where playback stopped, and finished links are marked watched.
 - **Its own package id**, `io.github.rahul482694.mpvkt`, so it installs next to an F-Droid or Play copy of mpvKt instead of replacing it.
 
 ## Additional features
@@ -33,6 +33,9 @@ The original app is available from the [upstream releases page](https://github.c
 [<img src="https://fdroid.gitlab.io/artwork/badge/get-it-on-en.svg" height="80">](https://f-droid.org/en/packages/live.mehiz.mpvkt/)
 [<img src="https://gitlab.com/IzzyOnDroid/repo/-/raw/master/assets/IzzyOnDroid.png" height="80">](https://apt.izzysoft.de/fdroid/index/apk/live.mehiz.mpvkt)
 [<img src="https://play.google.com/intl/en_us/badges/static/images/badges/en_badge_web_generic.png" height="80">](https://play.google.com/store/apps/details?id=live.mehiz.mpvkt)
+
+## Building and releases
+This fork's work lives on the `media-library` branch; `main` is left untouched. Pushing to `media-library` runs the Build and emulator-test workflows. Tagging a version (for example `v1.1.3`) on `media-library` triggers the workflow that builds the signed arm64-v8a and armeabi-v7a APKs and publishes them on the Releases page. Current version: 1.1.3.
 
 ## Acknowledgments
 - [mpv-android](https://github.com/mpv-android) for the base mpv library to use for this project.

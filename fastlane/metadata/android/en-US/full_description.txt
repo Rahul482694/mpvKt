@@ -6,3 +6,5 @@ mpvKt is a front-end for the versatile media player mpv, built on the libmpv lib
  - Multi-Modal Controls: Includes customizable gestures for controlling volume, brightness, and playback, along with Keyboard input support.
 
 mpvKt aims to enhance the mpv experience by making it more accessible while retaining its flexibility and powerful playback capabilities.
+
+This fork adds: a video-only media library home grid with thumbnails, duration, resolution/size, search, watched tick and progress bar remembered across restarts; network streams resolved with yt-dlp, clipboard auto-paste, and saved Recent links that resume where playback stopped; and online subtitle download from Wyzie Subs, saved in the app-private files/subtitles/ folder (Movie_Name-en-<id>.srt), not visible in a file manager and deleted on uninstall.
