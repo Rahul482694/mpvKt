@@ -6,6 +6,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.text.input.TextFieldLineLimits
 import androidx.compose.foundation.text.input.rememberTextFieldState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.FileOpen
@@ -127,7 +128,7 @@ object HomeScreen : Screen {
               if (!isUrlValid) Icon(Icons.Filled.Info, null)
             },
             isError = !isUrlValid,
-            singleLine = true,
+            lineLimits = TextFieldLineLimits.SingleLine,
           )
         },
         confirmButton = {
