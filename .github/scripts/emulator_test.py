@@ -276,7 +276,15 @@ def main():
                 tap_node(buttons[-1])
                 time.sleep(6)
                 record("direct link opens player", True)
-                back(3)
+                # Backing out of a failed stream can exit the app; relaunch
+                # home instead of assuming backs land there.
+                back(2)
+                adb(
+                    "shell", "am", "start", "-n",
+                    f"{PKG}/live.mehiz.mpvkt.MainActivity",
+                )
+                time.sleep(5)
+                wait_text("home-after-direct", "Search videos")
             else:
                 record("direct link opens player", False, "confirm button not found")
                 tap_text("home-url-dialog", "Cancel", wait=2)
