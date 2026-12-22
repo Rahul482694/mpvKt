@@ -4,33 +4,42 @@ import android.Manifest
 import android.content.ContentUris
 import android.content.Context
 import android.content.pm.PackageManager
+import android.graphics.Bitmap
 import android.net.Uri
 import android.os.Build
 import android.provider.MediaStore
+import android.util.Size
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.InsertDriveFile
 import androidx.compose.material.icons.filled.Audiotrack
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Movie
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -38,30 +47,32 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import live.mehiz.mpvkt.App
 import live.mehiz.mpvkt.R
-import live.mehiz.mpvkt.ui.player.audioExtensions
-import live.mehiz.mpvkt.ui.player.videoExtensions
 import live.mehiz.mpvkt.ui.theme.spacing
 import java.lang.Long.signum
 import java.text.StringCharacterIterator
-import java.time.Instant
-import java.time.ZoneId
-import java.time.format.DateTimeFormatter
 import kotlin.math.abs
+import kotlin.math.min
 
 internal data class MediaLibraryItem(
   val uri: Uri,
@@ -70,6 +81,8 @@ internal data class MediaLibraryItem(
   val dateModified: Long,
   val duration: Long?,
   val isVideo: Boolean,
+  val width: Int = 0,
+  val height: Int = 0,
 )
 
 private sealed interface MediaLibraryState {
@@ -105,6 +118,9 @@ internal fun MediaLibrary(modifier: Modifier = Modifier) {
   val context = LocalContext.current
   var state by remember { mutableStateOf<MediaLibraryState>(MediaLibraryState.Loading) }
   var refreshKey by remember { mutableIntStateOf(0) }
+  var query by remember { mutableStateOf("") }
+  // mediaTitle -> lastPosition seconds, from the player's own playback state.
+  var playbackPositions by remember { mutableStateOf<Map<String, Int>>(emptyMap()) }
 
   val permissionLauncher = rememberLauncherForActivityResult(
     ActivityResultContracts.RequestMultiplePermissions(),
@@ -124,6 +140,12 @@ internal fun MediaLibrary(modifier: Modifier = Modifier) {
   }
 
   LaunchedEffect(refreshKey) {
+    playbackPositions = try {
+      App.graph.playbackStateRepository.getAllPlaybackStates()
+        .associate { it.mediaTitle to it.lastPosition }
+    } catch (_: Exception) {
+      emptyMap()
+    }
     if (!hasMediaPermission(context)) {
       state = MediaLibraryState.NoPermission
       return@LaunchedEffect
@@ -137,49 +159,90 @@ internal fun MediaLibrary(modifier: Modifier = Modifier) {
     }
   }
 
-  Box(modifier = modifier.fillMaxSize()) {
-    when (val current = state) {
-      MediaLibraryState.Loading -> CircularProgressIndicator(
-        modifier = Modifier
-          .align(Alignment.Center)
-          .size(32.dp),
-      )
-      MediaLibraryState.NoPermission -> Column(
-        modifier = Modifier
-          .align(Alignment.Center)
-          .padding(MaterialTheme.spacing.medium),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(MaterialTheme.spacing.smaller),
-      ) {
-        Text(
-          text = stringResource(R.string.home_media_permission),
-          color = MaterialTheme.colorScheme.onSurface,
-          style = MaterialTheme.typography.bodyLarge,
-          textAlign = TextAlign.Center,
+  Column(modifier = modifier.fillMaxSize()) {
+    OutlinedTextField(
+      value = query,
+      onValueChange = { query = it },
+      placeholder = { Text(stringResource(R.string.home_search_videos)) },
+      leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
+      singleLine = true,
+      shape = RoundedCornerShape(50),
+      modifier = Modifier
+        .fillMaxWidth()
+        .padding(horizontal = MaterialTheme.spacing.medium, vertical = MaterialTheme.spacing.smaller),
+    )
+    Box(modifier = Modifier.fillMaxSize()) {
+      when (val current = state) {
+        MediaLibraryState.Loading -> CircularProgressIndicator(
+          modifier = Modifier
+            .align(Alignment.Center)
+            .size(32.dp),
         )
-        Button(onClick = { permissionLauncher.launch(requiredPermissions()) }) {
-          Text(text = stringResource(R.string.home_media_allow_access))
-        }
-      }
-      MediaLibraryState.Empty -> MediaLibraryMessage(stringResource(R.string.home_media_empty))
-      MediaLibraryState.Error -> MediaLibraryMessage(stringResource(R.string.home_media_error))
-      is MediaLibraryState.Loaded -> LazyColumn(modifier = Modifier.fillMaxSize()) {
-        itemsIndexed(current.items, key = { _, item -> item.uri.toString() }) { index, item ->
-          MediaLibraryListing(
-            item = item,
-            modifier = Modifier.background(
-              if (index % 2 == 1) {
-                MaterialTheme.colorScheme.surfaceContainerLow
-              } else {
-                MaterialTheme.colorScheme.surfaceContainerHigh
-              },
-            ),
-            onClick = { HomeScreen.playFile(item.uri.toString(), context) },
+        MediaLibraryState.NoPermission -> Column(
+          modifier = Modifier
+            .align(Alignment.Center)
+            .padding(MaterialTheme.spacing.medium),
+          horizontalAlignment = Alignment.CenterHorizontally,
+          verticalArrangement = Arrangement.spacedBy(MaterialTheme.spacing.smaller),
+        ) {
+          Text(
+            text = stringResource(R.string.home_media_permission),
+            color = MaterialTheme.colorScheme.onSurface,
+            style = MaterialTheme.typography.bodyLarge,
+            textAlign = TextAlign.Center,
           )
+          Button(onClick = { permissionLauncher.launch(requiredPermissions()) }) {
+            Text(text = stringResource(R.string.home_media_allow_access))
+          }
+        }
+        MediaLibraryState.Empty -> MediaLibraryMessage(stringResource(R.string.home_media_empty))
+        MediaLibraryState.Error -> MediaLibraryMessage(stringResource(R.string.home_media_error))
+        is MediaLibraryState.Loaded -> {
+          val filtered = remember(current.items, query) {
+            if (query.isBlank()) {
+              current.items
+            } else {
+              current.items.filter { it.name.contains(query.trim(), ignoreCase = true) }
+            }
+          }
+          if (filtered.isEmpty()) {
+            MediaLibraryMessage(stringResource(R.string.home_media_no_results))
+          } else {
+            LazyVerticalGrid(
+              columns = GridCells.Fixed(2),
+              modifier = Modifier.fillMaxSize(),
+              contentPadding = PaddingValues(
+                start = MaterialTheme.spacing.medium,
+                end = MaterialTheme.spacing.medium,
+                top = MaterialTheme.spacing.smaller,
+                bottom = 96.dp, // keep the last row clear of the stream FAB
+              ),
+              horizontalArrangement = Arrangement.spacedBy(MaterialTheme.spacing.medium),
+              verticalArrangement = Arrangement.spacedBy(MaterialTheme.spacing.medium),
+            ) {
+              items(filtered, key = { it.uri.toString() }) { item ->
+                MediaLibraryCard(
+                  item = item,
+                  watched = isWatched(item, playbackPositions),
+                  onClick = { HomeScreen.playFile(item.uri.toString(), context) },
+                )
+              }
+            }
+          }
         }
       }
     }
   }
+}
+
+// Watched rule, from the player's saved playback state (keyed by file name):
+// a state row exists and either playback finished (the player resets the
+// saved position to 0 at the end) or at least 90% was played.
+private fun isWatched(item: MediaLibraryItem, positions: Map<String, Int>): Boolean {
+  val lastPosition = positions[item.name] ?: return false
+  if (lastPosition == 0) return true
+  val durationMs = item.duration ?: return false
+  return durationMs > 0 && lastPosition * 1000L >= durationMs * 9 / 10
 }
 
 @Composable
@@ -195,62 +258,125 @@ private fun MediaLibraryMessage(text: String) {
   }
 }
 
-// Same row as the file picker's FileListing: same icon, typography, spacing and metadata.
 @Composable
-private fun MediaLibraryListing(
+private fun MediaLibraryCard(
   item: MediaLibraryItem,
+  watched: Boolean,
   onClick: () -> Unit,
-  modifier: Modifier = Modifier,
 ) {
-  val time = remember(item.dateModified) {
-    Instant.ofEpochSecond(item.dateModified).atZone(ZoneId.systemDefault())
-      .format(DateTimeFormatter.ofPattern("dd/MM/yyyy - HH:mm:ss"))
+  val context = LocalContext.current
+  val thumbnail by produceState<Bitmap?>(initialValue = null, item.uri) {
+    value = if (item.isVideo && Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+      withContext(Dispatchers.IO) {
+        try {
+          context.contentResolver.loadThumbnail(item.uri, Size(512, 288), null)
+        } catch (_: Exception) {
+          null
+        }
+      }
+    } else {
+      null
+    }
   }
-  val size = remember(item.size) { item.size.asHumanReadableByteCountBin() }
-  Row(
-    modifier = modifier
-      .clickable(onClick = onClick)
-      .fillMaxWidth()
-      .heightIn(min = 64.dp)
-      .padding(vertical = MaterialTheme.spacing.smaller, horizontal = MaterialTheme.spacing.medium),
-    horizontalArrangement = Arrangement.spacedBy(MaterialTheme.spacing.smaller),
-    verticalAlignment = Alignment.CenterVertically,
+  Column(
+    modifier = Modifier
+      .clip(RoundedCornerShape(12.dp))
+      .clickable(onClick = onClick),
   ) {
-    Icon(
-      imageVector = mediaIcon(item),
-      contentDescription = null,
-    )
-    Column {
-      Text(
-        text = item.name,
-        color = MaterialTheme.colorScheme.onSurface,
-        style = MaterialTheme.typography.bodyLarge,
-      )
-      Row(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.SpaceBetween,
-      ) {
-        Text(
-          text = time,
-          color = MaterialTheme.colorScheme.onSurfaceVariant,
-          style = MaterialTheme.typography.bodyMedium,
+    Box(
+      modifier = Modifier
+        .fillMaxWidth()
+        .aspectRatio(16f / 9f)
+        .clip(RoundedCornerShape(12.dp))
+        .background(MaterialTheme.colorScheme.surfaceContainerHigh),
+      contentAlignment = Alignment.Center,
+    ) {
+      val bitmap = thumbnail
+      if (bitmap != null) {
+        Image(
+          bitmap = bitmap.asImageBitmap(),
+          contentDescription = null,
+          contentScale = ContentScale.Crop,
+          modifier = Modifier.fillMaxSize(),
         )
+      } else {
+        Icon(
+          imageVector = if (item.isVideo) Icons.Filled.Movie else Icons.Filled.Audiotrack,
+          contentDescription = null,
+          tint = MaterialTheme.colorScheme.primary,
+          modifier = Modifier.size(40.dp),
+        )
+      }
+      if (watched) {
+        // Tick badge in mpvKt's own accent colour.
+        Box(
+          modifier = Modifier
+            .align(Alignment.TopStart)
+            .padding(6.dp)
+            .size(24.dp)
+            .clip(CircleShape)
+            .background(MaterialTheme.colorScheme.primary),
+          contentAlignment = Alignment.Center,
+        ) {
+          Icon(
+            imageVector = Icons.Filled.Check,
+            contentDescription = stringResource(R.string.home_media_watched),
+            tint = MaterialTheme.colorScheme.onPrimary,
+            modifier = Modifier.size(16.dp),
+          )
+        }
+      }
+      item.duration?.takeIf { it > 0 }?.let { duration ->
         Text(
-          text = size,
-          color = MaterialTheme.colorScheme.onSurfaceVariant,
-          style = MaterialTheme.typography.bodyMedium,
+          text = formatDuration(duration),
+          color = Color.White,
+          style = MaterialTheme.typography.labelSmall,
+          modifier = Modifier
+            .align(Alignment.BottomEnd)
+            .padding(6.dp)
+            .clip(RoundedCornerShape(4.dp))
+            .background(Color.Black.copy(alpha = 0.65f))
+            .padding(horizontal = 4.dp, vertical = 1.dp),
         )
       }
     }
+    Text(
+      text = item.name,
+      color = MaterialTheme.colorScheme.onSurface,
+      style = MaterialTheme.typography.bodyMedium,
+      maxLines = 2,
+      overflow = TextOverflow.Ellipsis,
+      modifier = Modifier.padding(top = 6.dp),
+    )
+    Text(
+      text = metadataLine(item),
+      color = MaterialTheme.colorScheme.onSurfaceVariant,
+      style = MaterialTheme.typography.bodySmall,
+      maxLines = 1,
+      overflow = TextOverflow.Ellipsis,
+    )
   }
 }
 
-private fun mediaIcon(item: MediaLibraryItem): ImageVector {
-  val extension = item.name.substringAfterLast('.').lowercase()
-  return when {
-    extension in videoExtensions || item.isVideo -> Icons.Filled.Movie
-    extension in audioExtensions -> Icons.Filled.Audiotrack
-    else -> Icons.AutoMirrored.Filled.InsertDriveFile
+private fun metadataLine(item: MediaLibraryItem): String {
+  val size = item.size.asHumanReadableByteCountBin()
+  val resolution = if (item.isVideo && item.width > 0 && item.height > 0) {
+    "${min(item.width, item.height)}p"
+  } else {
+    null
+  }
+  return if (resolution != null) "$resolution · $size" else size
+}
+
+private fun formatDuration(durationMs: Long): String {
+  val totalSeconds = durationMs / 1000
+  val hours = totalSeconds / 3600
+  val minutes = (totalSeconds % 3600) / 60
+  val seconds = totalSeconds % 60
+  return if (hours > 0) {
+    String.format(java.util.Locale.US, "%d:%02d:%02d", hours, minutes, seconds)
+  } else {
+    String.format(java.util.Locale.US, "%d:%02d", minutes, seconds)
   }
 }
 
@@ -271,6 +397,10 @@ private fun queryCollection(context: Context, collection: Uri, isVideo: Boolean)
   if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
     projection += MediaStore.MediaColumns.DURATION
   }
+  if (isVideo) {
+    projection += MediaStore.Video.Media.WIDTH
+    projection += MediaStore.Video.Media.HEIGHT
+  }
   val items = mutableListOf<MediaLibraryItem>()
   context.contentResolver.query(
     collection,
@@ -284,6 +414,8 @@ private fun queryCollection(context: Context, collection: Uri, isVideo: Boolean)
     val sizeColumn = cursor.getColumnIndexOrThrow(MediaStore.MediaColumns.SIZE)
     val dateColumn = cursor.getColumnIndexOrThrow(MediaStore.MediaColumns.DATE_MODIFIED)
     val durationColumn = cursor.getColumnIndex(MediaStore.MediaColumns.DURATION)
+    val widthColumn = if (isVideo) cursor.getColumnIndex(MediaStore.Video.Media.WIDTH) else -1
+    val heightColumn = if (isVideo) cursor.getColumnIndex(MediaStore.Video.Media.HEIGHT) else -1
     while (cursor.moveToNext()) {
       val name = cursor.getString(nameColumn) ?: continue
       items += MediaLibraryItem(
@@ -297,6 +429,8 @@ private fun queryCollection(context: Context, collection: Uri, isVideo: Boolean)
           null
         },
         isVideo = isVideo,
+        width = if (widthColumn >= 0 && !cursor.isNull(widthColumn)) cursor.getInt(widthColumn) else 0,
+        height = if (heightColumn >= 0 && !cursor.isNull(heightColumn)) cursor.getInt(heightColumn) else 0,
       )
     }
   }

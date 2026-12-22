@@ -18,6 +18,9 @@
     <string name="home_media_allow_access">Allow access</string>
     <string name="home_media_empty">No media files found.</string>
     <string name="home_media_error">Could not load media files.</string>
+    <string name="home_search_videos">Search videos</string>
+    <string name="home_media_no_results">No media files match your search.</string>
+    <string name="home_media_watched">Watched</string>
 
     <string name="pref_preferences">Preferences</string>
 

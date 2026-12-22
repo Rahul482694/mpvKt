@@ -91,6 +91,24 @@ def check_text(name, text, contains=False):
     return ok
 
 
+def check_desc(name, desc):
+    tree = dump(name)
+    ok = find(tree, desc=desc) is not None
+    record(f"shows '{desc}' control", ok)
+    return ok
+
+
+def tap_desc(name, desc, wait=2):
+    tree = dump(name)
+    node = find(tree, desc=desc)
+    if node is None:
+        record(f"tap '{desc}'", False, "not found")
+        return False
+    tap_node(node)
+    time.sleep(wait)
+    return True
+
+
 def check_no_overflow(name):
     tree = dump(name)
     size = adb("shell", "wm", "size").stdout
@@ -163,10 +181,11 @@ def main():
     adb("shell", "am", "start", "-n", f"{PKG}/live.mehiz.mpvkt.MainActivity")
     time.sleep(8)
 
-    # Home without permission: prompt + original controls.
+    # Home without permission: prompt, search bar, top-bar file icons, stream FAB.
     check_text("home-no-permission", "Allow access")
-    for label in ("Pick a file", "Open file picker", "Open url", "URL"):
-        check_text("home-no-permission", label)
+    check_text("home-no-permission", "Search videos")
+    for label in ("Pick a file", "Open file picker", "Open url"):
+        check_desc("home-no-permission", label)
     check_no_overflow("home-no-permission")
 
     # Deny once, then grant. Android asks separately for audio and
@@ -216,23 +235,38 @@ def main():
     check_text("home-media", "sample-audio.mp3")
     check_no_overflow("home-media")
 
-    # URL validation: invalid protocol shows the original error text.
-    if tap_text("home-media", "URL", wait=1):
-        adb("shell", "input", "text", "notaurl")
+    # Search filters the grid.
+    if tap_text("home-media", "Search videos", wait=1):
+        adb("shell", "input", "text", "sample-audio")
         time.sleep(2)
-        check_text("home-url-invalid", "Invalid protocol")
-        for _ in range(10):
+        tree = dump("home-search")
+        record(
+            "search filters grid",
+            find(tree, text="sample-audio.mp3") is not None
+            and find(tree, text="sample-video.mp4") is None,
+        )
+        for _ in range(15):
             adb("shell", "input", "keyevent", "67")
         back()
+        time.sleep(1)
 
-    # Pick a file -> system picker -> back.
-    if tap_text("home-media", "Pick a file", wait=3):
+    # Stream FAB -> URL dialog; invalid protocol shows the original error.
+    if tap_desc("home-media", "Open url", wait=2):
+        check_text("home-url-dialog", "URL")
+        if tap_text("home-url-dialog", "URL", wait=1):
+            adb("shell", "input", "text", "notaurl")
+            time.sleep(2)
+            check_text("home-url-invalid", "Invalid protocol")
+        tap_text("home-url-dialog", "Cancel", wait=2)
+
+    # Pick a file (top-bar icon) -> system picker -> back.
+    if tap_desc("home-media", "Pick a file", wait=3):
         dump("system-picker")
         record("pick a file opens picker", True)
         back(3)
 
-    # Open file picker -> folder tree picker -> back.
-    if tap_text("home-media", "Open file picker", wait=3):
+    # Open file picker (top-bar icon) -> folder tree picker -> back.
+    if tap_desc("home-media", "Open file picker", wait=3):
         dump("tree-picker")
         record("open file picker opens", True)
         back(3)
