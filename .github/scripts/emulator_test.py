@@ -11,7 +11,7 @@ import time
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
-PKG = "io.github.rahul482694.mpvkt.debug"
+PKG = "io.github.rahul482694.mpvkt.preview"
 OUT = Path("emulator-evidence")
 OUT.mkdir(exist_ok=True)
 results = []
@@ -297,6 +297,47 @@ def main():
             and find(tree, text="example.com/video.mp4", contains=True) is not None,
         )
         tap_text("home-recent-links", "Cancel", wait=2)
+
+    # Stream path: a non-direct URL is resolved through yt-dlp, which is the code
+    # path that crashed on init in an R8-minified build. This runs against the
+    # preview (minified) APK, so it must not crash here.
+    if tap_desc("home-media", "Open url", wait=2):
+        if tap_text("home-url-dialog", "URL", wait=1):
+            adb("shell", "input", "text", "https://www.youtube.com/watch?v=aqz-KE-bpKQ")
+            time.sleep(2)
+            tree = dump("home-url-stream")
+            buttons = [n for n in nodes(tree) if (n.get("text") or "").casefold() == "open url"]
+            if buttons:
+                adb("logcat", "-c")
+                tap_node(buttons[-1])
+                reached_player = False
+                for _ in range(30):
+                    time.sleep(4)
+                    if "PlayerActivity" in adb("shell", "dumpsys", "activity", "activities").stdout:
+                        reached_player = True
+                        break
+                log = adb("logcat", "-d").stdout
+                (OUT / "stream-logcat.txt").write_text(log)
+                init_failed = "yt-dlp failed to start" in log
+                crashed = any(
+                    "FATAL EXCEPTION" in part and PKG in part
+                    for part in log.split("--------- beginning of crash")
+                )
+                record("stream path: no crash", not crashed)
+                record("stream path: yt-dlp initialised", not init_failed,
+                       "init error in logcat" if init_failed else "")
+                record("stream path: resolved into the player", reached_player,
+                       "" if reached_player else "not resolved, app alive")
+                if not reached_player:
+                    dump("home-stream-result")
+                    adb("shell", "am", "force-stop", PKG)
+                    time.sleep(2)
+                    adb("shell", "am", "start", "-n", f"{PKG}/live.mehiz.mpvkt.MainActivity")
+                    time.sleep(5)
+                    wait_text("home-after-stream", "Search videos")
+            else:
+                record("stream path: confirm button", False, "not found")
+                tap_text("home-url-dialog", "Cancel", wait=2)
 
     # Pick a file (top-bar icon) -> system picker -> back.
     if tap_desc("home-media", "Pick a file", wait=3):
