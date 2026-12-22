@@ -31,7 +31,6 @@ import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Audiotrack
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Movie
 import androidx.compose.material.icons.filled.Search
@@ -95,7 +94,7 @@ private sealed interface MediaLibraryState {
 
 private fun requiredPermissions(): Array<String> =
   if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-    arrayOf(Manifest.permission.READ_MEDIA_VIDEO, Manifest.permission.READ_MEDIA_AUDIO)
+    arrayOf(Manifest.permission.READ_MEDIA_VIDEO)
   } else {
     arrayOf(Manifest.permission.READ_EXTERNAL_STORAGE)
   }
@@ -266,7 +265,7 @@ private fun MediaLibraryCard(
 ) {
   val context = LocalContext.current
   val thumbnail by produceState<Bitmap?>(initialValue = null, item.uri) {
-    value = if (item.isVideo && Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+    value = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
       withContext(Dispatchers.IO) {
         try {
           context.contentResolver.loadThumbnail(item.uri, Size(512, 288), null)
@@ -301,7 +300,7 @@ private fun MediaLibraryCard(
         )
       } else {
         Icon(
-          imageVector = if (item.isVideo) Icons.Filled.Movie else Icons.Filled.Audiotrack,
+          imageVector = Icons.Filled.Movie,
           contentDescription = null,
           tint = MaterialTheme.colorScheme.primary,
           modifier = Modifier.size(40.dp),
@@ -360,7 +359,7 @@ private fun MediaLibraryCard(
 
 private fun metadataLine(item: MediaLibraryItem): String {
   val size = item.size.asHumanReadableByteCountBin()
-  val resolution = if (item.isVideo && item.width > 0 && item.height > 0) {
+  val resolution = if (item.width > 0 && item.height > 0) {
     "${min(item.width, item.height)}p"
   } else {
     null
@@ -381,13 +380,31 @@ private fun formatDuration(durationMs: Long): String {
 }
 
 internal fun queryMediaLibrary(context: Context): List<MediaLibraryItem> {
-  val items = mutableListOf<MediaLibraryItem>()
-  items += queryCollection(context, MediaStore.Video.Media.EXTERNAL_CONTENT_URI, isVideo = true)
-  items += queryCollection(context, MediaStore.Audio.Media.EXTERNAL_CONTENT_URI, isVideo = false)
+  // Video files only, all types MediaStore knows. The Files collection also
+  // catches video mime types that never made it into the Video collection;
+  // de-duplicate by name + size so nothing shows twice.
+  val items = queryCollection(context, MediaStore.Video.Media.EXTERNAL_CONTENT_URI).toMutableList()
+  val seen = items.mapTo(mutableSetOf()) { it.name to it.size }
+  val extra = try {
+    queryCollection(
+      context,
+      MediaStore.Files.getContentUri("external"),
+      selection = "${MediaStore.MediaColumns.MIME_TYPE} LIKE ?",
+      selectionArgs = arrayOf("video/%"),
+    )
+  } catch (_: Exception) {
+    emptyList()
+  }
+  items += extra.filter { seen.add(it.name to it.size) }
   return items.sortedByDescending { it.dateModified }
 }
 
-private fun queryCollection(context: Context, collection: Uri, isVideo: Boolean): List<MediaLibraryItem> {
+private fun queryCollection(
+  context: Context,
+  collection: Uri,
+  selection: String? = null,
+  selectionArgs: Array<String>? = null,
+): List<MediaLibraryItem> {
   val projection = mutableListOf(
     MediaStore.MediaColumns._ID,
     MediaStore.MediaColumns.DISPLAY_NAME,
@@ -397,16 +414,14 @@ private fun queryCollection(context: Context, collection: Uri, isVideo: Boolean)
   if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
     projection += MediaStore.MediaColumns.DURATION
   }
-  if (isVideo) {
-    projection += MediaStore.Video.Media.WIDTH
-    projection += MediaStore.Video.Media.HEIGHT
-  }
+  projection += MediaStore.Video.Media.WIDTH
+  projection += MediaStore.Video.Media.HEIGHT
   val items = mutableListOf<MediaLibraryItem>()
   context.contentResolver.query(
     collection,
     projection.toTypedArray(),
-    null,
-    null,
+    selection,
+    selectionArgs,
     "${MediaStore.MediaColumns.DATE_MODIFIED} DESC",
   )?.use { cursor ->
     val idColumn = cursor.getColumnIndexOrThrow(MediaStore.MediaColumns._ID)
@@ -414,8 +429,8 @@ private fun queryCollection(context: Context, collection: Uri, isVideo: Boolean)
     val sizeColumn = cursor.getColumnIndexOrThrow(MediaStore.MediaColumns.SIZE)
     val dateColumn = cursor.getColumnIndexOrThrow(MediaStore.MediaColumns.DATE_MODIFIED)
     val durationColumn = cursor.getColumnIndex(MediaStore.MediaColumns.DURATION)
-    val widthColumn = if (isVideo) cursor.getColumnIndex(MediaStore.Video.Media.WIDTH) else -1
-    val heightColumn = if (isVideo) cursor.getColumnIndex(MediaStore.Video.Media.HEIGHT) else -1
+    val widthColumn = cursor.getColumnIndex(MediaStore.Video.Media.WIDTH)
+    val heightColumn = cursor.getColumnIndex(MediaStore.Video.Media.HEIGHT)
     while (cursor.moveToNext()) {
       val name = cursor.getString(nameColumn) ?: continue
       items += MediaLibraryItem(
@@ -428,7 +443,7 @@ private fun queryCollection(context: Context, collection: Uri, isVideo: Boolean)
         } else {
           null
         },
-        isVideo = isVideo,
+        isVideo = true,
         width = if (widthColumn >= 0 && !cursor.isNull(widthColumn)) cursor.getInt(widthColumn) else 0,
         height = if (heightColumn >= 0 && !cursor.isNull(heightColumn)) cursor.getInt(heightColumn) else 0,
       )

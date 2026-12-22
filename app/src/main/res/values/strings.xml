@@ -14,12 +14,12 @@
     <string name="home_open_url">Open url</string>
     <string name="home_url_input_label">URL</string>
     <string name="home_invalid_protocol">Invalid protocol</string>
-    <string name="home_media_permission">Allow access to show all your media files here.</string>
+    <string name="home_media_permission">Allow access to show all your video files here.</string>
     <string name="home_media_allow_access">Allow access</string>
-    <string name="home_media_empty">No media files found.</string>
-    <string name="home_media_error">Could not load media files.</string>
+    <string name="home_media_empty">No video files found.</string>
+    <string name="home_media_error">Could not load video files.</string>
     <string name="home_search_videos">Search videos</string>
-    <string name="home_media_no_results">No media files match your search.</string>
+    <string name="home_media_no_results">No videos match your search.</string>
     <string name="home_media_watched">Watched</string>
 
     <string name="pref_preferences">Preferences</string>
@@ -326,4 +326,9 @@
     <string name="wyzie_download_failed">Download failed</string>
     <string name="pref_subtitles_wyzie_category">Online subtitle download</string>
     <string name="pref_subtitles_wyzie_summary">Wyzie Subs key, used by the player to download subtitles</string>
+    <string name="home_recent_links">Recent links</string>
+    <string name="home_resolving_ytdlp">Resolving with yt-dlp…</string>
+    <string name="home_resolve_failed">Could not resolve this link with yt-dlp.</string>
+    <string name="home_delete_link">Delete saved link</string>
+    <string name="home_resume_at">Resume at %1$s</string>
 </resources>

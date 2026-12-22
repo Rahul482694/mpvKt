@@ -30,8 +30,8 @@ android {
     applicationId = "io.github.rahul482694.mpvkt"
     minSdk = 24
     targetSdk = 36
-    versionCode = 3
-    versionName = "1.1.1"
+    versionCode = 4
+    versionName = "1.1.2"
 
     vectorDrawables {
       useSupportLibrary = true
@@ -98,6 +98,10 @@ android {
     includeSourceInformation = true
   }
   packaging {
+    jniLibs {
+      // yt-dlp's bundled Python must be extracted to run.
+      useLegacyPackaging = true
+    }
     resources {
       excludes += "/META-INF/{AL2.0,LGPL2.1}"
     }
@@ -159,6 +163,7 @@ dependencies {
   implementation(libs.saveable)
 
   implementation(libs.mpv.lib)
+  implementation("io.github.junkfood02.youtubedl-android:library:0.18.1")
 
   implementation(libs.metrox.viewmodel.compose)
   implementation(libs.seeker)

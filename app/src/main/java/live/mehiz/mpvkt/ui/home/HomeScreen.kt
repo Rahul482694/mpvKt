@@ -1,24 +1,38 @@
 package live.mehiz.mpvkt.ui.home
 
+import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.text.input.TextFieldLineLimits
 import androidx.compose.foundation.text.input.rememberTextFieldState
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.FileOpen
 import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Link
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
@@ -28,14 +42,21 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
 import androidx.core.net.toUri
 import com.github.k1rakishou.fsaf.FileManager
 import `is`.xyz.mpv.Utils.PROTOCOLS
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
 import live.mehiz.mpvkt.R
 import live.mehiz.mpvkt.presentation.Screen
@@ -50,7 +71,40 @@ object HomeScreen : Screen {
   override fun Content() {
     val context = LocalContext.current
     val backstack = LocalBackStack.current
+    val scope = rememberCoroutineScope()
     var showUrlDialog by remember { mutableStateOf(false) }
+    var resolving by remember { mutableStateOf(false) }
+    var resolveError by remember { mutableStateOf<String?>(null) }
+    var savedLinks by remember { mutableStateOf<List<SavedLink>>(emptyList()) }
+
+    // Open a network link: save it, resolve page links with yt-dlp, resume
+    // where he left off. Direct media links play without yt-dlp.
+    fun openNetworkLink(rawUrl: String) {
+      val url = rawUrl.trim()
+      if (url.isEmpty() || resolving) return
+      resolving = true
+      resolveError = null
+      scope.launch {
+        try {
+          val resumeSeconds = NetworkHistory.get(context, url)?.positionSeconds ?: 0
+          NetworkHistory.recordOpened(context, url, null)
+          val resolved = if (isDirectMediaUrl(url)) {
+            ResolvedStream(url, null, emptyMap())
+          } else {
+            withContext(Dispatchers.IO) { resolveWithYtDlp(context, url) }
+          }
+          NetworkHistory.recordOpened(context, url, resolved.title)
+          showUrlDialog = false
+          playNetworkStream(context, url, resolved, resumeSeconds)
+        } catch (e: Exception) {
+          resolveError = e.message?.takeIf { it.isNotBlank() }
+            ?: context.getString(R.string.home_resolve_failed)
+        } finally {
+          resolving = false
+          savedLinks = NetworkHistory.list(context)
+        }
+      }
+    }
 
     val documentPicker = rememberLauncherForActivityResult(
       ActivityResultContracts.OpenDocument(),
@@ -97,7 +151,13 @@ object HomeScreen : Screen {
       },
       floatingActionButton = {
         // Direct internet stream entry, tucked in the bottom corner.
-        FloatingActionButton(onClick = { showUrlDialog = true }) {
+        FloatingActionButton(
+          onClick = {
+            savedLinks = NetworkHistory.list(context)
+            resolveError = null
+            showUrlDialog = true
+          },
+        ) {
           Icon(
             Icons.Default.Link,
             contentDescription = stringResource(R.string.home_open_url),
@@ -105,49 +165,142 @@ object HomeScreen : Screen {
         }
       },
     ) { padding ->
-      // All media files, flat, directly on the home screen.
+      // All video files, flat, directly on the home screen.
       MediaLibrary(modifier = Modifier.padding(padding))
     }
 
     if (showUrlDialog) {
-      val uri = rememberTextFieldState()
+      // If a link was copied, pre-fill it so he just taps Open.
+      val clipboardText = remember {
+        val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+        clipboardLink(clipboard?.primaryClip?.takeIf { it.itemCount > 0 }
+          ?.getItemAt(0)?.coerceToText(context)?.toString())
+      }
+      val uri = rememberTextFieldState(initialText = clipboardText ?: "")
       // An empty box is neutral: only flag a protocol problem once something is typed.
       val urlText = uri.text.toString()
       val isUrlValid = urlText.isBlank() || isURLValid(urlText)
       AlertDialog(
-        onDismissRequest = { showUrlDialog = false },
+        onDismissRequest = { if (!resolving) showUrlDialog = false },
         title = { Text(stringResource(R.string.home_open_url)) },
         text = {
-          OutlinedTextField(
-            state = uri,
-            label = { Text(stringResource(R.string.home_url_input_label)) },
-            supportingText = {
-              Text(if (isUrlValid) "" else stringResource(R.string.home_invalid_protocol))
-            },
-            trailingIcon = {
-              if (!isUrlValid) Icon(Icons.Filled.Info, null)
-            },
-            isError = !isUrlValid,
-            lineLimits = TextFieldLineLimits.SingleLine,
-          )
+          Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            OutlinedTextField(
+              state = uri,
+              label = { Text(stringResource(R.string.home_url_input_label)) },
+              supportingText = {
+                Text(
+                  when {
+                    resolveError != null -> resolveError!!
+                    !isUrlValid -> stringResource(R.string.home_invalid_protocol)
+                    else -> ""
+                  },
+                )
+              },
+              trailingIcon = {
+                if (!isUrlValid) Icon(Icons.Filled.Info, null)
+              },
+              isError = !isUrlValid || resolveError != null,
+              lineLimits = TextFieldLineLimits.SingleLine,
+              enabled = !resolving,
+            )
+            if (resolving) {
+              Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+              ) {
+                CircularProgressIndicator(modifier = Modifier.size(20.dp))
+                Text(stringResource(R.string.home_resolving_ytdlp))
+              }
+            }
+            if (savedLinks.isNotEmpty()) {
+              Text(
+                text = stringResource(R.string.home_recent_links),
+                style = MaterialTheme.typography.titleSmall,
+              )
+              LazyColumn(modifier = Modifier.heightIn(max = 240.dp)) {
+                items(savedLinks, key = { it.url }) { link ->
+                  Row(
+                    modifier = Modifier
+                      .fillMaxWidth()
+                      .clickable(enabled = !resolving) { openNetworkLink(link.url) }
+                      .padding(vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                  ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                      Text(
+                        text = link.title ?: link.url,
+                        style = MaterialTheme.typography.bodyMedium,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                      )
+                      val detail = when {
+                        link.positionSeconds > 0 -> stringResource(
+                          R.string.home_resume_at,
+                          formatClock(link.positionSeconds),
+                        )
+                        link.watched -> stringResource(R.string.home_media_watched)
+                        else -> link.url
+                      }
+                      Text(
+                        text = detail,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                      )
+                    }
+                    if (link.watched && link.positionSeconds == 0) {
+                      Icon(
+                        Icons.Filled.Check,
+                        contentDescription = stringResource(R.string.home_media_watched),
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(18.dp),
+                      )
+                    }
+                    IconButton(
+                      onClick = {
+                        NetworkHistory.remove(context, link.url)
+                        savedLinks = NetworkHistory.list(context)
+                      },
+                    ) {
+                      Icon(
+                        Icons.Filled.Delete,
+                        contentDescription = stringResource(R.string.home_delete_link),
+                        modifier = Modifier.size(18.dp),
+                      )
+                    }
+                  }
+                }
+              }
+            }
+          }
         },
         confirmButton = {
           TextButton(
-            onClick = {
-              showUrlDialog = false
-              playFile(uri.text.toString(), context)
-            },
-            enabled = uri.text.isNotBlank() && isUrlValid,
+            onClick = { openNetworkLink(uri.text.toString()) },
+            enabled = uri.text.isNotBlank() && isUrlValid && !resolving,
           ) {
             Text(stringResource(R.string.home_open_url))
           }
         },
         dismissButton = {
-          TextButton(onClick = { showUrlDialog = false }) {
+          TextButton(onClick = { showUrlDialog = false }, enabled = !resolving) {
             Text(stringResource(R.string.generic_cancel))
           }
         },
       )
+    }
+  }
+
+  private fun formatClock(totalSeconds: Int): String {
+    val hours = totalSeconds / 3600
+    val minutes = (totalSeconds % 3600) / 60
+    val seconds = totalSeconds % 60
+    return if (hours > 0) {
+      String.format(java.util.Locale.US, "%d:%02d:%02d", hours, minutes, seconds)
+    } else {
+      String.format(java.util.Locale.US, "%d:%02d", minutes, seconds)
     }
   }
 
@@ -165,4 +318,39 @@ object HomeScreen : Screen {
     i.setClass(context, PlayerActivity::class.java)
     context.startActivity(i)
   }
+
+  /**
+   * Play a resolved stream while remembering the original page link, so
+   * playback state (resume position, watched) is keyed by that link and
+   * reopening it re-resolves a fresh stream URL.
+   */
+  private fun playNetworkStream(
+    context: Context,
+    originalUrl: String,
+    resolved: ResolvedStream,
+    resumeSeconds: Int,
+  ) {
+    val i = Intent(Intent.ACTION_VIEW, resolved.streamUrl.toUri())
+    i.setClass(context, PlayerActivity::class.java)
+    i.putExtra(EXTRA_ORIGINAL_URL, originalUrl)
+    resolved.title?.let { i.putExtra("title", it) }
+    if (resumeSeconds > 0) i.putExtra("position", resumeSeconds * 1000)
+    if (resolved.headers.isNotEmpty()) {
+      // Player expects a flat [name, value, name, value, ...] array.
+      // The player consumes the first pair as User-Agent, so put it first.
+      val ordered = resolved.headers.entries.sortedBy {
+        if (it.key.equals("User-Agent", ignoreCase = true)) 0 else 1
+      }
+      val withUa = if (ordered.firstOrNull()?.key.equals("User-Agent", ignoreCase = true)) {
+        ordered
+      } else {
+        listOf(java.util.AbstractMap.SimpleEntry("User-Agent", "Mozilla/5.0")) + ordered
+      }
+      val flat = withUa.flatMap { listOf(it.key, it.value) }
+      i.putExtra("headers", flat.toTypedArray())
+    }
+    context.startActivity(i)
+  }
+
+  const val EXTRA_ORIGINAL_URL = "mpvkt_original_url"
 }

@@ -51,6 +51,8 @@ import live.mehiz.mpvkt.App
 import live.mehiz.mpvkt.R
 import live.mehiz.mpvkt.database.entities.CustomButtonEntity
 import live.mehiz.mpvkt.database.entities.PlaybackStateEntity
+import live.mehiz.mpvkt.ui.home.HomeScreen
+import live.mehiz.mpvkt.ui.home.NetworkHistory
 import live.mehiz.mpvkt.ui.player.controls.components.panels.toColorHexString
 import live.mehiz.mpvkt.ui.player.manager.PlayerManager
 import java.io.File
@@ -99,6 +101,7 @@ class MediaPlaybackService : MediaBrowserServiceCompat() {
   val closeRequests = _closeRequests.asSharedFlow()
 
   var fileName = ""
+  private var originalUrl: String? = null
     private set
   private var playIntent: Intent? = null
   private var pendingFile: String? = null
@@ -485,6 +488,7 @@ class MediaPlaybackService : MediaBrowserServiceCompat() {
   }
 
   private fun getFileName(intent: Intent): String {
+    intent.getStringExtra(HomeScreen.EXTRA_ORIGINAL_URL)?.let { return it }
     val uri = if (intent.type == "text/plain") {
       intent.getStringExtra(Intent.EXTRA_TEXT)!!.toUri()
     } else {
@@ -501,9 +505,13 @@ class MediaPlaybackService : MediaBrowserServiceCompat() {
   private fun onFileLoaded() {
     val intent = playIntent ?: return
     fileName = getFileName(intent)
+    originalUrl = intent.getStringExtra(HomeScreen.EXTRA_ORIGINAL_URL)
     setIntentExtras(intent.extras)
     val title = mpv.getPropertyString("media-title")
-    if (title.isNullOrBlank() || title.isDigitsOnly()) mpv.setPropertyString("media-title", fileName)
+    val displayTitle = intent.getStringExtra("title") ?: fileName
+    if (title.isNullOrBlank() || title.isDigitsOnly()) {
+      mpv.setPropertyString("media-title", displayTitle)
+    }
     val name = fileName
     ioScope.launch { loadVideoPlaybackState(name) }
   }
@@ -560,6 +568,9 @@ class MediaPlaybackService : MediaBrowserServiceCompat() {
       }
       Log.d(TAG, "Saving playback state")
       playbackStateRepository.upsert(state)
+      originalUrl?.let { url ->
+        NetworkHistory.updateProgress(this@MediaPlaybackService, url, pos, duration)
+      }
     }
   }
 
