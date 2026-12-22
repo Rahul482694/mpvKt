@@ -22,7 +22,7 @@ val keystorePath: String? = System.getenv("MPVKT_KEYSTORE")
 
 android {
   namespace = "live.mehiz.mpvkt"
-  compileSdk = 37
+  compileSdk = 36
 
   defaultConfig {
     // Its own id under Rahul's name, so this build installs beside an F-Droid or Play mpvKt
