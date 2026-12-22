@@ -134,7 +134,12 @@ private var ytdlpInitialised = false
 internal fun resolveWithYtDlp(context: Context, url: String): ResolvedStream {
   synchronized(NetworkHistory) {
     if (!ytdlpInitialised) {
-      YoutubeDL.getInstance().init(context.applicationContext)
+      try {
+        YoutubeDL.getInstance().init(context.applicationContext)
+      } catch (t: Throwable) {
+        // Error, not Exception, if a bundled class was stripped by R8.
+        throw IllegalStateException("yt-dlp failed to start: ${t.message ?: t.javaClass.simpleName}", t)
+      }
       ytdlpInitialised = true
     }
   }

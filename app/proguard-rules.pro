@@ -25,5 +25,7 @@
 -keepclassmembers class is.xyz.mpv.** { *; }
 
 -keep class com.yausername.** { *; }
+-keep class org.apache.commons.compress.** { *; }
+-dontwarn org.apache.commons.compress.**
 -keep class com.fasterxml.jackson.** { *; }
 -dontwarn com.fasterxml.jackson.**

@@ -96,7 +96,7 @@ object HomeScreen : Screen {
           NetworkHistory.recordOpened(context, url, resolved.title)
           showUrlDialog = false
           playNetworkStream(context, url, resolved, resumeSeconds)
-        } catch (e: Exception) {
+        } catch (e: Throwable) { // yt-dlp init can throw Error (e.g. ExceptionInInitializerError), not just Exception
           resolveError = e.message?.takeIf { it.isNotBlank() }
             ?: context.getString(R.string.home_resolve_failed)
         } finally {
