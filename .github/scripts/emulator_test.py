@@ -223,7 +223,6 @@ def main():
         else:
             # Already granted by the harness.
             adb("shell", "pm", "grant", PKG, "android.permission.READ_MEDIA_VIDEO")
-            adb("shell", "pm", "grant", PKG, "android.permission.READ_MEDIA_AUDIO")
             record("permission grant accepted", True, "via pm grant fallback")
 
     # Flat media list on home.
@@ -232,20 +231,23 @@ def main():
         scan_media()
         wait_text("home-media", "sample-video.mp4")
     check_text("home-media", "sample-video.mp4")
-    check_text("home-media", "sample-audio.mp3")
+    record(
+        "grid shows video only, no audio",
+        find(dump("home-media"), text="sample-audio.mp3") is None,
+    )
     check_no_overflow("home-media")
 
     # Search filters the grid.
     if tap_text("home-media", "Search videos", wait=1):
-        adb("shell", "input", "text", "sample-audio")
+        adb("shell", "input", "text", "sample-video")
         time.sleep(2)
         tree = dump("home-search")
         record(
             "search filters grid",
-            find(tree, text="sample-audio.mp3") is not None
-            and find(tree, text="sample-video.mp4") is None,
+            find(tree, text="sample-video.mp4") is not None
+            and find(tree, text="sample-audio.mp3") is None,
         )
-        for _ in range(15):
+        for _ in range(16):
             adb("shell", "input", "keyevent", "67")
         back()
         time.sleep(1)
@@ -258,6 +260,35 @@ def main():
             time.sleep(2)
             check_text("home-url-invalid", "Invalid protocol")
         tap_text("home-url-dialog", "Cancel", wait=2)
+
+    # Saved links: open a direct media link, then reopen the dialog and
+    # confirm it is remembered under Recent links.
+    if tap_desc("home-media", "Open url", wait=2):
+        if tap_text("home-url-dialog", "URL", wait=1):
+            adb("shell", "input", "text", "https://example.com/video.mp4")
+            time.sleep(2)
+            tree = dump("home-url-direct")
+            buttons = [
+                n for n in nodes(tree)
+                if (n.get("text") or "").casefold() == "open url"
+                and n.get("clickable") == "true"
+            ]
+            if buttons:
+                tap_node(buttons[-1])
+                time.sleep(6)
+                record("direct link opens player", True)
+                back(3)
+            else:
+                record("direct link opens player", False, "confirm button not found")
+                tap_text("home-url-dialog", "Cancel", wait=2)
+    if tap_desc("home-media", "Open url", wait=2):
+        tree = dump("home-recent-links")
+        record(
+            "saved link shown in recent links",
+            find(tree, text="Recent links") is not None
+            and find(tree, text="example.com/video.mp4", contains=True) is not None,
+        )
+        tap_text("home-recent-links", "Cancel", wait=2)
 
     # Pick a file (top-bar icon) -> system picker -> back.
     if tap_desc("home-media", "Pick a file", wait=3):
