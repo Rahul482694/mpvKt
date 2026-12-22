@@ -271,7 +271,6 @@ def main():
             buttons = [
                 n for n in nodes(tree)
                 if (n.get("text") or "").casefold() == "open url"
-                and n.get("clickable") == "true"
             ]
             if buttons:
                 tap_node(buttons[-1])
