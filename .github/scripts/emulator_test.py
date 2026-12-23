@@ -365,8 +365,6 @@ def main():
             # to cancel (example.com errors out too fast on CI).
             adb("shell", "input", "text", "https://10.255.255.1/watch")
             time.sleep(1)
-            adb("shell", "input", "keyevent", "111")  # hide keyboard
-            time.sleep(1)
             tree = dump("home-url-resolve")
             buttons = [
                 n for n in nodes(tree)
