@@ -436,6 +436,19 @@ def main():
             )
             check_no_overflow("subtitle-preferences")
             back(2)
+        # yt-dlp settings: version, channel, update button.
+        if tap_text("preferences", "yt-dlp", wait=3):
+            time.sleep(3)
+            tree = dump("ytdlp-preferences")
+            record(
+                "yt-dlp settings open",
+                find(tree, text="Current version", contains=True) is not None
+                and find(tree, text="Nightly", contains=True) is not None
+                and find(tree, text="Stable", contains=True) is not None
+                and find(tree, text="Update yt-dlp now") is not None,
+            )
+            check_no_overflow("ytdlp-preferences")
+            back(2)
         back(3)
     else:
         record("settings opens", False, "gear not found")

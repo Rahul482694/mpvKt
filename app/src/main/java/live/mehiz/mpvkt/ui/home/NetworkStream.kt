@@ -138,8 +138,10 @@ internal fun clipboardLink(text: String?): String? {
 
 private var ytdlpInitialised = false
 
-private const val YTDLP_PREFS = "ytdlp"
+internal const val YTDLP_PREFS = "ytdlp"
 private const val YTDLP_LAST_UPDATE = "last_update"
+internal const val YTDLP_CHANNEL = "channel"
+internal const val YTDLP_AUTO_UPDATE = "auto_update_weekly"
 private const val YTDLP_UPDATE_INTERVAL_MS = 7L * 24 * 60 * 60 * 1000
 
 // One primary attempt (android,ios clients avoid SABR, separate
@@ -199,6 +201,7 @@ private val ytdlpUpdating = AtomicBoolean(false)
 // every tap.
 private fun scheduleYtDlpUpdate(context: Context) {
   val prefs = context.getSharedPreferences(YTDLP_PREFS, Context.MODE_PRIVATE)
+  if (!prefs.getBoolean(YTDLP_AUTO_UPDATE, true)) return
   val last = prefs.getLong(YTDLP_LAST_UPDATE, 0L)
   if (System.currentTimeMillis() - last <= YTDLP_UPDATE_INTERVAL_MS) return
   if (!ytdlpUpdating.compareAndSet(false, true)) return
@@ -206,13 +209,48 @@ private fun scheduleYtDlpUpdate(context: Context) {
   CoroutineScope(Dispatchers.IO).launch {
     try {
       val status = YoutubeDL.getInstance()
-        .updateYoutubeDL(context.applicationContext, YoutubeDL.UpdateChannel.NIGHTLY)
+        .updateYoutubeDL(context.applicationContext, ytDlpChannel(context))
       Log.i("mpvKt", "yt-dlp background update: $status")
     } catch (t: Throwable) {
       Log.w("mpvKt", "yt-dlp background update failed, keeping existing version", t)
     } finally {
       ytdlpUpdating.set(false)
     }
+  }
+}
+
+internal fun ytDlpChannel(context: Context): YoutubeDL.UpdateChannel {
+  val name = context.getSharedPreferences(YTDLP_PREFS, Context.MODE_PRIVATE)
+    .getString(YTDLP_CHANNEL, "NIGHTLY")
+  return if (name == "STABLE") YoutubeDL.UpdateChannel.STABLE
+  else YoutubeDL.UpdateChannel.NIGHTLY
+}
+
+/** Current yt-dlp version via --version (local, fast). Null if unknown. */
+internal fun ytDlpVersion(context: Context): String? = try {
+  ensureYtDlp(context)
+  val request = YoutubeDLRequest(emptyList()).addOption("--version")
+  YoutubeDL.getInstance().execute(request, "mpvkt-version-${UUID.randomUUID()}") { _, _, _ -> }
+    .out.trim().lines().lastOrNull()?.trim()?.takeIf { it.isNotBlank() }
+} catch (t: Throwable) {
+  Log.w("mpvKt", "yt-dlp version check failed", t)
+  null
+}
+
+/** Manual full update from Settings; returns result text for the user. */
+internal fun ytDlpUpdateNow(context: Context): String {
+  ensureYtDlp(context)
+  val channel = ytDlpChannel(context)
+  val status = YoutubeDL.getInstance()
+    .updateYoutubeDL(context.applicationContext, channel)
+  context.getSharedPreferences(YTDLP_PREFS, Context.MODE_PRIVATE)
+    .edit().putLong(YTDLP_LAST_UPDATE, System.currentTimeMillis()).apply()
+  val version = ytDlpVersion(context)
+  return when (status) {
+    YoutubeDL.UpdateStatus.DONE ->
+      "Updated to ${version ?: "latest"} (${channel.name.lowercase()})"
+    YoutubeDL.UpdateStatus.ALREADY_UP_TO_DATE ->
+      "Already latest${version?.let { ": $it" } ?: ""} (${channel.name.lowercase()})"
   }
 }
 

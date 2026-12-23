@@ -1,0 +1,172 @@
+package live.mehiz.mpvkt.ui.preferences
+
+import android.content.Context
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.ArrowBack
+import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.RadioButton
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Switch
+import androidx.compose.material3.Text
+import androidx.compose.material3.TopAppBar
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import kotlinx.serialization.Serializable
+import live.mehiz.mpvkt.presentation.Screen
+import live.mehiz.mpvkt.ui.home.YTDLP_AUTO_UPDATE
+import live.mehiz.mpvkt.ui.home.YTDLP_CHANNEL
+import live.mehiz.mpvkt.ui.home.YTDLP_PREFS
+import live.mehiz.mpvkt.ui.home.ytDlpUpdateNow
+import live.mehiz.mpvkt.ui.home.ytDlpVersion
+import live.mehiz.mpvkt.ui.utils.LocalBackStack
+
+@Serializable
+object YtDlpPreferencesScreen : Screen {
+  @Composable
+  override fun Content() {
+    val context = LocalContext.current
+    val backstack = LocalBackStack.current
+    val scope = rememberCoroutineScope()
+    val prefs = remember {
+      context.getSharedPreferences(YTDLP_PREFS, Context.MODE_PRIVATE)
+    }
+    var channel by remember {
+      mutableStateOf(prefs.getString(YTDLP_CHANNEL, "NIGHTLY") ?: "NIGHTLY")
+    }
+    var autoUpdate by remember {
+      mutableStateOf(prefs.getBoolean(YTDLP_AUTO_UPDATE, true))
+    }
+    var version by remember { mutableStateOf<String?>(null) }
+    var updating by remember { mutableStateOf(false) }
+    var result by remember { mutableStateOf<String?>(null) }
+
+    LaunchedEffect(Unit) {
+      version = withContext(Dispatchers.IO) { ytDlpVersion(context) }
+    }
+
+    Scaffold(
+      topBar = {
+        TopAppBar(
+          title = { Text("yt-dlp") },
+          navigationIcon = {
+            IconButton(onClick = backstack::removeLastOrNull) {
+              Icon(Icons.AutoMirrored.Outlined.ArrowBack, null)
+            }
+          },
+        )
+      },
+    ) { padding ->
+      Column(
+        modifier = Modifier
+          .fillMaxSize()
+          .verticalScroll(rememberScrollState())
+          .padding(padding)
+          .padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+      ) {
+        Text(
+          "Current version: ${version ?: "checking…"}",
+          style = MaterialTheme.typography.bodyLarge,
+        )
+        Text("Update channel", style = MaterialTheme.typography.titleSmall)
+        listOf(
+          "NIGHTLY" to "Nightly (newest fixes, recommended for YouTube)",
+          "STABLE" to "Stable (normal releases)",
+        ).forEach { (value, label) ->
+          Row(
+            modifier = Modifier
+              .fillMaxWidth()
+              .clickable {
+                channel = value
+                prefs.edit().putString(YTDLP_CHANNEL, value).apply()
+              }
+              .padding(vertical = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+          ) {
+            RadioButton(
+              selected = channel == value,
+              onClick = {
+                channel = value
+                prefs.edit().putString(YTDLP_CHANNEL, value).apply()
+              },
+            )
+            Text(label)
+          }
+        }
+        Row(
+          modifier = Modifier.fillMaxWidth(),
+          verticalAlignment = Alignment.CenterVertically,
+        ) {
+          Column(modifier = Modifier.weight(1f)) {
+            Text("Auto-update weekly")
+            Text(
+              "In the background after a video resolves, using the channel above. Never blocks playback.",
+              style = MaterialTheme.typography.bodySmall,
+              color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+          }
+          Switch(
+            checked = autoUpdate,
+            onCheckedChange = {
+              autoUpdate = it
+              prefs.edit().putBoolean(YTDLP_AUTO_UPDATE, it).apply()
+            },
+          )
+        }
+        Button(
+          onClick = {
+            updating = true
+            result = null
+            scope.launch {
+              result = try {
+                withContext(Dispatchers.IO) { ytDlpUpdateNow(context) }
+              } catch (t: Throwable) {
+                "Update failed: ${t.message ?: t.javaClass.simpleName}"
+              }
+              version = withContext(Dispatchers.IO) { ytDlpVersion(context) }
+              updating = false
+            }
+          },
+          enabled = !updating,
+        ) {
+          if (updating) {
+            CircularProgressIndicator(
+              modifier = Modifier.size(18.dp),
+              strokeWidth = 2.dp,
+            )
+            Text("  Updating yt-dlp…")
+          } else {
+            Text("Update yt-dlp now")
+          }
+        }
+        result?.let { Text(it, style = MaterialTheme.typography.bodyMedium) }
+      }
+    }
+  }
+}

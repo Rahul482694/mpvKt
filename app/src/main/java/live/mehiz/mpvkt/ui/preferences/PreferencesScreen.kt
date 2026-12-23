@@ -7,6 +7,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.outlined.Audiotrack
 import androidx.compose.material.icons.outlined.Code
+import androidx.compose.material.icons.outlined.Download
 import androidx.compose.material.icons.outlined.Gesture
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.Memory
@@ -103,6 +104,13 @@ object PreferencesScreen : Screen {
             summary = { Text(text = stringResource(id = R.string.pref_custom_buttons_summary)) },
             icon = { Icon(Icons.Outlined.Terminal, null) },
             onClick = { backstack.add(CustomButtonsScreen) },
+          )
+          preference(
+            key = "ytdlp",
+            title = { Text("yt-dlp") },
+            summary = { Text("Version, Nightly/Stable channel, update now, weekly auto-update") },
+            icon = { Icon(Icons.Outlined.Download, null) },
+            onClick = { backstack.add(YtDlpPreferencesScreen) },
           )
           preference(
             key = "advanced",
