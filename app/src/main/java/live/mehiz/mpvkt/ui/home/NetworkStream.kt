@@ -241,6 +241,7 @@ internal fun ytDlpVersion(context: Context): String? = try {
 internal fun ytDlpUpdateNow(context: Context): String {
   ensureYtDlp(context)
   val channel = ytDlpChannel(context)
+  val channelName = if (channel == YoutubeDL.UpdateChannel.STABLE) "stable" else "nightly"
   val status = YoutubeDL.getInstance()
     .updateYoutubeDL(context.applicationContext, channel)
   context.getSharedPreferences(YTDLP_PREFS, Context.MODE_PRIVATE)
@@ -248,9 +249,9 @@ internal fun ytDlpUpdateNow(context: Context): String {
   val version = ytDlpVersion(context)
   return when (status) {
     YoutubeDL.UpdateStatus.DONE ->
-      "Updated to ${version ?: "latest"} (${channel.name.lowercase()})"
+      "Updated to ${version ?: "latest"} (${channelName})"
     YoutubeDL.UpdateStatus.ALREADY_UP_TO_DATE ->
-      "Already latest${version?.let { ": $it" } ?: ""} (${channel.name.lowercase()})"
+      "Already latest${version?.let { ": $it" } ?: ""} (${channelName})"
   }
 }
 
