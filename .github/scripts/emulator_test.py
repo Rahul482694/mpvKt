@@ -84,6 +84,23 @@ def tap_text(name, text, contains=False, wait=2):
     return True
 
 
+def tap_text_scroll(name, text, wait=2, swipes=4):
+    """Find text, scrolling up if needed (settings rows below fold)."""
+    for i in range(swipes + 1):
+        tree = dump(name)
+        node = find(tree, text=text)
+        if node is not None:
+            tap_node(node)
+            time.sleep(wait)
+            return True
+        width, height = screen_size()
+        adb("shell", "input", "swipe", str(width // 2), str(height * 3 // 4),
+            str(width // 2), str(height // 4), "400")
+        time.sleep(1)
+    record(f"tap '{text}'", False, "not found after scroll")
+    return False
+
+
 def check_text(name, text, contains=False):
     tree = dump(name)
     ok = find(tree, text=text, contains=contains) is not None
@@ -457,7 +474,7 @@ def main():
             check_no_overflow("subtitle-preferences")
             back(2)
         # yt-dlp settings: version, channel, update button.
-        if tap_text("preferences", "yt-dlp", wait=3):
+        if tap_text_scroll("preferences", "yt-dlp", wait=3):
             time.sleep(3)
             tree = dump("ytdlp-preferences")
             record(
@@ -469,7 +486,7 @@ def main():
             )
             check_no_overflow("ytdlp-preferences")
             back(2)
-        if tap_text("preferences", "About", wait=3):
+        if tap_text_scroll("preferences", "About", wait=3):
             time.sleep(2)
             tree = dump("about")
             record(
@@ -535,6 +552,11 @@ def main():
     record("no fatal exception", not fatal_for_app)
 
     lines = [f"{'PASS' if ok else 'FAIL'}: {name} {detail}" for name, ok, detail in results]
+    import os
+    summary = os.environ.get("GITHUB_STEP_SUMMARY")
+    if summary:
+        with open(summary, "a") as fh:
+            fh.write("## Emulator results\n" + "\n".join(lines) + "\n")
     (OUT / "results.txt").write_text("\n".join(lines) + "\n")
     print("\n".join(lines))
     return 0 if all(ok for _, ok, _ in results) else 1
