@@ -229,7 +229,7 @@ internal fun ytDlpChannel(context: Context): YoutubeDL.UpdateChannel {
 /** Current yt-dlp version via --version (local, fast). Null if unknown. */
 internal fun ytDlpVersion(context: Context): String? = try {
   ensureYtDlp(context)
-  val request = YoutubeDLRequest(emptyList()).addOption("--version")
+  val request = YoutubeDLRequest(listOf<String>()).addOption("--version")
   YoutubeDL.getInstance().execute(request, "mpvkt-version-${UUID.randomUUID()}") { _, _, _ -> }
     .out.trim().lines().lastOrNull()?.trim()?.takeIf { it.isNotBlank() }
 } catch (t: Throwable) {
