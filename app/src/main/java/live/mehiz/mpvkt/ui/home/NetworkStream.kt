@@ -1,6 +1,7 @@
 package live.mehiz.mpvkt.ui.home
 
 import android.content.Context
+import android.util.Log
 import com.yausername.youtubedl_android.YoutubeDL
 import com.yausername.youtubedl_android.YoutubeDLRequest
 import org.json.JSONArray
@@ -100,6 +101,8 @@ internal data class ResolvedStream(
   val streamUrl: String,
   val title: String?,
   val headers: Map<String, String>,
+  // Separate audio stream (yt-dlp bv+ba) handed to mpv as an audio track.
+  val audioUrl: String? = null,
 )
 
 private val DIRECT_EXTENSIONS = setOf(
@@ -125,36 +128,94 @@ internal fun clipboardLink(text: String?): String? {
 
 private var ytdlpInitialised = false
 
-/**
- * Resolve a page link to a playable stream with the bundled yt-dlp
- * (youtubedl-android: Python + yt-dlp, no FFmpeg needed for extraction).
- * Picks the best combined audio+video format up to 1080p so one URL plays
- * with sound; falls back to the best format yt-dlp reports.
- */
-internal fun resolveWithYtDlp(context: Context, url: String): ResolvedStream {
+private const val YTDLP_PREFS = "ytdlp"
+private const val YTDLP_LAST_UPDATE = "last_update"
+private const val YTDLP_UPDATE_INTERVAL_MS = 7L * 24 * 60 * 60 * 1000
+
+// Format fallback chain: separate best video+audio up to 1080p (mpv plays
+// the audio as an external track, no ffmpeg merge needed), then combined
+// formats, then anything. YouTube's SABR forcing often removes combined
+// web formats, so never hard-fail on one selector.
+private val FORMAT_CHAIN = listOf(
+  "bv*[height<=1080]+ba/b[height<=1080][vcodec!=none][acodec!=none]/b[vcodec!=none][acodec!=none]/b",
+  "b[height<=1080]/best[height<=1080]/b/best",
+  "best",
+)
+
+// Short, clean user-facing error: drop WARNING lines (old version,
+// ffmpeg-location, SABR notices) and keep only the ERROR line.
+internal fun cleanYtDlpError(raw: String?): String {
+  val lines = raw.orEmpty().lines().map { it.trim() }.filter { it.isNotEmpty() }
+  val error = lines.lastOrNull { it.startsWith("ERROR") }
+    ?: lines.lastOrNull { !it.startsWith("WARNING") }
+    ?: return "yt-dlp could not resolve this link."
+  val cleaned = error.removePrefix("ERROR:").trim()
+    .substringBefore(" Use --list-formats")
+    .substringBefore(" Use -F")
+  return if (cleaned.length > 180) cleaned.take(177) + "..." else cleaned
+}
+
+private fun ensureYtDlp(context: Context) {
   synchronized(NetworkHistory) {
     if (!ytdlpInitialised) {
       try {
         YoutubeDL.getInstance().init(context.applicationContext)
       } catch (t: Throwable) {
-        // Error, not Exception, if a bundled class was stripped by R8.
         throw IllegalStateException("yt-dlp failed to start: ${t.message ?: t.javaClass.simpleName}", t)
       }
       ytdlpInitialised = true
     }
   }
-  val request = YoutubeDLRequest(url)
-    .addOption("--no-playlist")
-    .addOption(
-      "-f",
-      "best[height<=1080][vcodec!=none][acodec!=none]/best[height<=1080]/best",
-    )
-  val info = YoutubeDL.getInstance().getInfo(request)
-  val format = info.requestedFormats?.firstOrNull { !it.url.isNullOrBlank() }
-    ?: info.formats?.filter { !it.url.isNullOrBlank() }
-      ?.maxWithOrNull(compareBy({ it.height }, { it.tbr }))
-  val streamUrl = format?.url ?: info.url ?: info.manifestUrl
-    ?: throw IllegalStateException("yt-dlp returned no stream URL")
-  val headers = format?.httpHeaders ?: info.httpHeaders ?: emptyMap()
-  return ResolvedStream(streamUrl, info.title, headers)
+  // Keep yt-dlp current: the bundled copy ages out (YouTube breaks old
+  // extractors, e.g. SABR). Update from the nightly channel at most
+  // weekly; a failed update keeps the existing binary.
+  val prefs = context.getSharedPreferences(YTDLP_PREFS, Context.MODE_PRIVATE)
+  val last = prefs.getLong(YTDLP_LAST_UPDATE, 0L)
+  if (System.currentTimeMillis() - last > YTDLP_UPDATE_INTERVAL_MS) {
+    try {
+      val status = YoutubeDL.getInstance()
+        .updateYoutubeDL(context.applicationContext, YoutubeDL.UpdateChannel.NIGHTLY)
+      Log.i("mpvKt", "yt-dlp update: $status")
+      prefs.edit().putLong(YTDLP_LAST_UPDATE, System.currentTimeMillis()).apply()
+    } catch (t: Throwable) {
+      Log.w("mpvKt", "yt-dlp update failed, keeping bundled version", t)
+    }
+  }
+}
+
+/**
+ * Resolve a page link to a playable stream with the bundled yt-dlp
+ * (auto-updated weekly from nightly; no FFmpeg needed for extraction).
+ */
+internal fun resolveWithYtDlp(context: Context, url: String): ResolvedStream {
+  ensureYtDlp(context)
+  var lastError: Throwable? = null
+  for (formatSelector in FORMAT_CHAIN) {
+    try {
+      val request = YoutubeDLRequest(url)
+        .addOption("--no-playlist")
+        .addOption("--no-warnings")
+        // Avoid the web client YouTube forces SABR streaming on.
+        .addOption("--extractor-args", "youtube:player_client=android,ios,tv,web_safari")
+        .addOption("-f", formatSelector)
+      val info = YoutubeDL.getInstance().getInfo(request)
+      val requested = info.requestedFormats.orEmpty().filter { !it.url.isNullOrBlank() }
+      val video = requested.firstOrNull { it.vcodec != null && it.vcodec != "none" }
+        ?: requested.firstOrNull()
+      val audio = requested.firstOrNull {
+        it !== video && (it.vcodec == null || it.vcodec == "none") &&
+          it.acodec != null && it.acodec != "none"
+      }
+      val fallback = info.formats?.filter { !it.url.isNullOrBlank() }
+        ?.maxWithOrNull(compareBy({ it.height }, { it.tbr }))
+      val streamUrl = video?.url ?: fallback?.url ?: info.url ?: info.manifestUrl
+        ?: throw IllegalStateException("yt-dlp returned no stream URL")
+      val headers = video?.httpHeaders ?: fallback?.httpHeaders ?: info.httpHeaders ?: emptyMap()
+      return ResolvedStream(streamUrl, info.title, headers, audio?.url)
+    } catch (t: Throwable) {
+      Log.w("mpvKt", "yt-dlp format '$formatSelector' failed for $url", t)
+      lastError = t
+    }
+  }
+  throw IllegalStateException(cleanYtDlpError(lastError?.message), lastError)
 }

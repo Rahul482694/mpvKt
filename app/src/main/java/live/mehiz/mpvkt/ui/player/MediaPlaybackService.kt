@@ -520,6 +520,10 @@ class MediaPlaybackService : MediaBrowserServiceCompat() {
     if (extras == null) return
 
     extras.getString("title")?.let { mpv.setPropertyString("force-media-title", it) }
+    extras.getString(HomeScreen.EXTRA_AUDIO_URL)?.let {
+      // Separate yt-dlp audio stream (bv+ba without ffmpeg merge).
+      mpv.command("audio-add", it, "select")
+    }
     mpv.setPropertyInt("time-pos", extras.getInt("position", 0) / 1000)
 
     if (extras.containsKey("subs")) {

@@ -334,6 +334,7 @@ object HomeScreen : Screen {
     i.setClass(context, PlayerActivity::class.java)
     i.putExtra(EXTRA_ORIGINAL_URL, originalUrl)
     resolved.title?.let { i.putExtra("title", it) }
+    resolved.audioUrl?.let { i.putExtra(EXTRA_AUDIO_URL, it) }
     if (resumeSeconds > 0) i.putExtra("position", resumeSeconds * 1000)
     if (resolved.headers.isNotEmpty()) {
       // Player expects a flat [name, value, name, value, ...] array.
@@ -353,4 +354,5 @@ object HomeScreen : Screen {
   }
 
   const val EXTRA_ORIGINAL_URL = "mpvkt_original_url"
+  const val EXTRA_AUDIO_URL = "mpvkt_audio_url"
 }
