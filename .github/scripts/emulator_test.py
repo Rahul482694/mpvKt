@@ -342,7 +342,11 @@ def main():
     # open a non-direct page link, then Cancel during resolving.
     if tap_desc("home-media", "Open url", wait=2):
         if tap_text("home-url-dialog", "URL", wait=1):
-            adb("shell", "input", "text", "https://example.com/watch")
+            # Unroutable address: resolve stays in flight long enough
+            # to cancel (example.com errors out too fast on CI).
+            adb("shell", "input", "text", "https://10.255.255.1/watch")
+            time.sleep(1)
+            adb("shell", "input", "keyevent", "111")  # hide keyboard
             time.sleep(1)
             tree = dump("home-url-resolve")
             buttons = [
@@ -351,23 +355,39 @@ def main():
             ]
             if buttons:
                 tap_node(buttons[-1])
-                time.sleep(3)
-                tree = dump("home-url-resolving")
-                resolving = find(tree, text="Resolving", contains=True) is not None
-                tap_text("home-url-resolving", "Cancel", wait=2)
+                resolving = False
+                cancelled = False
+                for _ in range(10):
+                    time.sleep(1)
+                    tree = dump("home-url-resolving")
+                    if find(tree, text="Resolving", contains=True) is not None:
+                        resolving = True
+                    node = find(tree, text="Cancel")
+                    if node is not None:
+                        tap_node(node)
+                        cancelled = True
+                        break
+                    if not resolving:
+                        break
                 time.sleep(3)
                 tree = dump("home-url-after-cancel")
                 gone = find(tree, text="Resolving", contains=True) is None
                 record(
                     "yt-dlp resolving cancellable",
-                    gone,
-                    f"resolving shown={resolving}",
+                    gone and (cancelled or resolving),
+                    f"resolving shown={resolving} cancelled={cancelled}",
                 )
-                # Close dialog if still open (error state).
-                tap_text("home-url-after-cancel", "Cancel", wait=1)
+                # Close dialog if still open (error state), quietly.
+                node = find(tree, text="Cancel")
+                if node is not None:
+                    tap_node(node)
+                    time.sleep(1)
             else:
                 record("yt-dlp resolving cancellable", False, "confirm not found")
-                tap_text("home-url-resolve", "Cancel", wait=1)
+                node = find(tree, text="Cancel")
+                if node is not None:
+                    tap_node(node)
+                    time.sleep(1)
 
     # Saved links: open a direct media link, then reopen the dialog and
     # confirm it is remembered under Recent links.

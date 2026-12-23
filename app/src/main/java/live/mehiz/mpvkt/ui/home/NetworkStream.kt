@@ -252,6 +252,7 @@ internal fun ytDlpUpdateNow(context: Context): String {
       "Updated to ${version ?: "latest"} (${channelName})"
     YoutubeDL.UpdateStatus.ALREADY_UP_TO_DATE ->
       "Already latest${version?.let { ": $it" } ?: ""} (${channelName})"
+    else -> "Update finished${version?.let { ": $it" } ?: ""} (${channelName})"
   }
 }
 
