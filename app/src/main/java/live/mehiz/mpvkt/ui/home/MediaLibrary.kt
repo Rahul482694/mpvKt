@@ -166,6 +166,10 @@ internal fun MediaLibrary(modifier: Modifier = Modifier) {
     true
   }
 
+  fun toast(text: String) {
+    android.widget.Toast.makeText(context, text, android.widget.Toast.LENGTH_SHORT).show()
+  }
+
   fun afterDelete(item: MediaLibraryItem) {
     scope.launch {
       val gone = withContext(Dispatchers.IO) { isGone(item) }
@@ -183,10 +187,6 @@ internal fun MediaLibrary(modifier: Modifier = Modifier) {
       }
       refreshKey++
     }
-  }
-
-  fun toast(text: String) {
-    android.widget.Toast.makeText(context, text, android.widget.Toast.LENGTH_SHORT).show()
   }
 
   fun setPosition(item: MediaLibraryItem, seconds: Int?, after: () -> Unit = {}) {
