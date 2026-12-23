@@ -244,7 +244,7 @@ def main():
     if node is not None:
         x1, y1, x2, y2 = bounds(node)
         cx, cy = (x1 + x2) // 2, (y1 + y2) // 2
-        adb("shell", "input", "swipe", str(cx), str(cy), str(cx), str(cy), "900")
+        adb("shell", "input", "swipe", str(cx), str(cy), str(cx), str(cy), "1500")
         time.sleep(2)
         tree = dump("home-long-press-menu")
         record(
@@ -268,13 +268,18 @@ def main():
     adb("shell", "cp", "/sdcard/Movies/sample-video.mp4",
         "/sdcard/Movies/sample-delete.mp4")
     scan_media()
+    # Home list loads on start/resume, so relaunch to pick up the copy.
+    adb("shell", "am", "force-stop", PKG)
+    time.sleep(2)
+    adb("shell", "am", "start", "-n", f"{PKG}/live.mehiz.mpvkt.MainActivity")
+    time.sleep(5)
     if wait_text("home-delete-copy", "sample-delete.mp4"):
         tree = dump("home-delete-copy")
         node = find(tree, text="sample-delete.mp4")
         if node is not None:
             x1, y1, x2, y2 = bounds(node)
             cx, cy = (x1 + x2) // 2, (y1 + y2) // 2
-            adb("shell", "input", "swipe", str(cx), str(cy), str(cx), str(cy), "900")
+            adb("shell", "input", "swipe", str(cx), str(cy), str(cx), str(cy), "1500")
             time.sleep(2)
             if tap_text("home-delete-menu", "Delete", wait=2):
                 tap_text("home-delete-confirm2", "Delete", wait=3)
