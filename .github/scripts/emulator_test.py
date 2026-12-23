@@ -28,6 +28,8 @@ def adb(*args, check=False):
 def record(name, ok, detail=""):
     results.append((name, ok, detail))
     print(f"{'PASS' if ok else 'FAIL'}: {name} {detail}", flush=True)
+    if not ok:
+        print(f"::error title=Emulator FAIL::{name} {detail}", flush=True)
 
 
 def dump(name):
