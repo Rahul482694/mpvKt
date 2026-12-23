@@ -21,6 +21,15 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import android.widget.Toast
+import kotlinx.coroutines.launch
+import live.mehiz.mpvkt.ui.home.AppRelease
+import live.mehiz.mpvkt.ui.home.AppUpdateDialog
+import live.mehiz.mpvkt.ui.home.checkForAppUpdate
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalClipboardManager
@@ -83,6 +92,11 @@ object AboutScreen : Screen {
             text = stringResource(id = R.string.app_name),
             style = MaterialTheme.typography.headlineSmall,
           )
+          Text(
+            text = "by Rahul482694",
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+          )
         }
         HorizontalDivider()
         ProvidePreferenceLocals {
@@ -99,6 +113,39 @@ object AboutScreen : Screen {
             },
             onClick = {
               clipboard.setText(AnnotatedString(collectDeviceInfo()))
+            },
+          )
+          val scope = rememberCoroutineScope()
+          var checking by remember { mutableStateOf(false) }
+          var appUpdate by remember { mutableStateOf<AppRelease?>(null) }
+          appUpdate?.let { release ->
+            AppUpdateDialog(release) { appUpdate = null }
+          }
+          Preference(
+            title = { Text("Check for updates") },
+            summary = {
+              Text(
+                if (checking) "Checking GitHub releases…"
+                else "GitHub releases by Rahul482694",
+              )
+            },
+            onClick = {
+              if (!checking) {
+                checking = true
+                scope.launch {
+                  val release = checkForAppUpdate(context, force = true)
+                  checking = false
+                  if (release != null) {
+                    appUpdate = release
+                  } else {
+                    Toast.makeText(
+                      context,
+                      "mpvKt is up to date",
+                      Toast.LENGTH_SHORT,
+                    ).show()
+                  }
+                }
+              }
             },
           )
           Preference(

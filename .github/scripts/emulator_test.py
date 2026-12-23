@@ -449,6 +449,16 @@ def main():
             )
             check_no_overflow("ytdlp-preferences")
             back(2)
+        if tap_text("preferences", "About", wait=3):
+            time.sleep(2)
+            tree = dump("about")
+            record(
+                "about shows Rahul482694 and update check",
+                find(tree, text="Rahul482694", contains=True) is not None
+                and find(tree, text="Check for updates") is not None,
+            )
+            check_no_overflow("about")
+            back(2)
         back(3)
     else:
         record("settings opens", False, "gear not found")

@@ -39,6 +39,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -83,6 +84,8 @@ object HomeScreen : Screen {
     var resolveJob by remember { mutableStateOf<Job?>(null) }
     var resolveError by remember { mutableStateOf<String?>(null) }
     var savedLinks by remember { mutableStateOf<List<SavedLink>>(emptyList()) }
+    var appUpdate by remember { mutableStateOf<AppRelease?>(null) }
+    LaunchedEffect(Unit) { appUpdate = checkForAppUpdate(context) }
 
     // Open a network link: save it, resolve page links with yt-dlp, resume
     // where he left off. Direct media links play without yt-dlp.
@@ -189,6 +192,9 @@ object HomeScreen : Screen {
       MediaLibrary(modifier = Modifier.padding(padding))
     }
 
+    appUpdate?.let { release ->
+      AppUpdateDialog(release) { appUpdate = null }
+    }
     if (showUrlDialog) {
       // If a link was copied, pre-fill it so he just taps Open.
       val clipboardText = remember {

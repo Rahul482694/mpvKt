@@ -1,7 +1,7 @@
 # <img alt="app icon" src=".github/assets/app_icon.svg" width="48" /> mpvKt
 A media player for Android based on [mpv-android](https://github.com/mpv-android/mpv-android) aiming to provide a *nicer* user interface over the original.
 
-This is a fork of [abdallahmehiz/mpvKt](https://github.com/abdallahmehiz/mpvKt) (Apache-2.0), made by Abdallah Mehiz. Everything upstream ships is here unchanged apart from the additions below.
+Maintained by Rahul482694. This is a fork of the upstream mpvKt (Apache-2.0); licence text is unchanged. Everything upstream ships is here unchanged apart from the additions below.
 
 [![Build](https://github.com/Rahul482694/mpvKt/actions/workflows/build.yml/badge.svg)](https://github.com/Rahul482694/mpvKt/actions/workflows/build.yml)
 
@@ -10,6 +10,7 @@ This is a fork of [abdallahmehiz/mpvKt](https://github.com/abdallahmehiz/mpvKt) 
 - **Online subtitles from Wyzie Subs.** In the player's subtitle sheet, *Download subtitles* searches [sub.wyzie.io](https://sub.wyzie.io) for the file that is playing: the file name is cleaned into a title, Cinemeta turns it into an IMDb id (with season and episode for series), and the results show language, format, release name, hearing-impaired flag and download count. The one you pick is saved in the app-private `files/subtitles/` folder as `Movie_Name-en-<id>.srt` (language code varies), loaded into mpv straight away, not visible in a file manager, and deleted when the app is uninstalled. A free key from [sub.wyzie.io/redeem](https://sub.wyzie.io/redeem) (1,000 requests a day) goes in Preferences -> Subtitles, or in the sheet the first time it is opened.
 - **Media library home screen.** The home screen lists only the video files on the device (all video types, no audio) in a two-column grid (or a vertical list, switchable with the icon next to search and remembered) with thumbnails, duration badges, resolution and size, and a search field. Partly watched videos show a small plain progress bar under the title; finished or near-finished videos show a watched tick. Both are remembered across app restarts, and tapping a video resumes where it left off. Pick a file and Open file picker moved to icons in the top bar. Press and hold any video for its menu: play, play from start, mark watched/unwatched, file info, share, rename and delete (with confirmation). There are no three-dot buttons.
 - **Direct links.** A floating button opens the Open URL dialog. If a link is already copied, it is pasted in automatically. Page links (YouTube and similar) are resolved with the bundled yt-dlp, which auto-updates from the nightly channel at most once a week in the background after a successful resolve (never blocking playback), with a 60-second resolve timeout, a working Cancel button, and at most one format retry. Settings → yt-dlp shows the current version, lets you choose the Nightly or Stable (normal) channel, update fully right away with Update yt-dlp now, and toggle weekly auto-update; separate video+audio formats play with the audio as an external track, and errors are shown as one short line; direct media links play as-is. Previously added links are saved under *Recent links* with a *Resume at hh:mm:ss* entry that continues where playback stopped, and finished links are marked watched.
+- **In-app updates.** On start (once a day) and from Settings → About → Check for updates, the app checks Rahul482694/mpvKt GitHub releases and offers to download and install the correct APK; Later dismisses that version.
 - **Its own package id**, `io.github.rahul482694.mpvkt`, so it installs next to an F-Droid or Play copy of mpvKt instead of replacing it.
 
 ## Additional features
@@ -28,7 +29,7 @@ This is a fork of [abdallahmehiz/mpvKt](https://github.com/abdallahmehiz/mpvKt) 
 ## Installation
 Download the APK from this fork's [Releases](https://github.com/Rahul482694/mpvKt/releases): `mpvKt-v<version>-arm64-v8a.apk` for most phones, `armeabi-v7a` for older 32-bit devices. Android 7.0 or newer. A debug build is attached to each release as well.
 
-The original app is available from the [upstream releases page](https://github.com/abdallahmehiz/mpvKt/releases) or one of the official sources listed below:
+Upstream builds are available from the official sources listed below:
 
 [<img src="https://fdroid.gitlab.io/artwork/badge/get-it-on-en.svg" height="80">](https://f-droid.org/en/packages/live.mehiz.mpvkt/)
 [<img src="https://gitlab.com/IzzyOnDroid/repo/-/raw/master/assets/IzzyOnDroid.png" height="80">](https://apt.izzysoft.de/fdroid/index/apk/live.mehiz.mpvkt)
