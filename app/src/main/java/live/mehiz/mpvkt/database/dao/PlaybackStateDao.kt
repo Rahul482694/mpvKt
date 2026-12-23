@@ -16,6 +16,9 @@ interface PlaybackStateDao {
   @Query("SELECT * FROM PlaybackStateEntity")
   suspend fun getAllPlaybackStates(): List<PlaybackStateEntity>
 
+  @Query("DELETE FROM PlaybackStateEntity WHERE mediaTitle = :mediaTitle")
+  suspend fun deleteByTitle(mediaTitle: String)
+
   @Query("DELETE FROM PlaybackStateEntity")
   suspend fun clearAllPlaybackStates()
 }

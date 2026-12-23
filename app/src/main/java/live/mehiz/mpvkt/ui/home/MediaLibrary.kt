@@ -1,7 +1,10 @@
 package live.mehiz.mpvkt.ui.home
 
 import android.Manifest
+import android.app.RecoverableSecurityException
 import android.content.ContentUris
+import android.content.ContentValues
+import android.content.Intent
 import android.content.Context
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
@@ -11,10 +14,12 @@ import android.provider.MediaStore
 import android.util.Size
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.IntentSenderRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -23,24 +28,32 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items as listItems
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Movie
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.ViewList
+import androidx.compose.material.icons.filled.ViewModule
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
-import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -49,6 +62,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -65,9 +79,11 @@ import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import live.mehiz.mpvkt.App
 import live.mehiz.mpvkt.R
+import live.mehiz.mpvkt.database.entities.PlaybackStateEntity
 import live.mehiz.mpvkt.ui.theme.spacing
 import java.lang.Long.signum
 import java.text.StringCharacterIterator
@@ -83,7 +99,11 @@ internal data class MediaLibraryItem(
   val isVideo: Boolean,
   val width: Int = 0,
   val height: Int = 0,
+  val mimeType: String? = null,
+  val path: String? = null,
 )
+
+private enum class HomeLayout { Grid, List }
 
 private sealed interface MediaLibraryState {
   data object Loading : MediaLibraryState
@@ -121,6 +141,116 @@ internal fun MediaLibrary(modifier: Modifier = Modifier) {
   var query by remember { mutableStateOf("") }
   // mediaTitle -> lastPosition seconds, from the player's own playback state.
   var playbackPositions by remember { mutableStateOf<Map<String, Int>>(emptyMap()) }
+  val scope = rememberCoroutineScope()
+  var layout by remember {
+    mutableStateOf(
+      if (context.getSharedPreferences("home", Context.MODE_PRIVATE)
+          .getString("layout", "grid") == "list"
+      ) HomeLayout.List else HomeLayout.Grid,
+    )
+  }
+  var menuItem by remember { mutableStateOf<MediaLibraryItem?>(null) }
+  var infoItem by remember { mutableStateOf<MediaLibraryItem?>(null) }
+  var deleteItem by remember { mutableStateOf<MediaLibraryItem?>(null) }
+  var renameItem by remember { mutableStateOf<MediaLibraryItem?>(null) }
+  var renameText by remember { mutableStateOf("") }
+  var pendingRename by remember { mutableStateOf<Pair<MediaLibraryItem, String>?>(null) }
+
+  fun toast(text: String) {
+    android.widget.Toast.makeText(context, text, android.widget.Toast.LENGTH_SHORT).show()
+  }
+
+  fun setPosition(item: MediaLibraryItem, seconds: Int?, after: () -> Unit = {}) {
+    scope.launch {
+      withContext(Dispatchers.IO) {
+        val repo = App.graph.playbackStateRepository
+        if (seconds == null) {
+          repo.deleteByTitle(item.name)
+        } else {
+          val old = repo.getVideoDataByTitle(item.name)
+          repo.upsert(
+            old?.copy(lastPosition = seconds) ?: PlaybackStateEntity(
+              mediaTitle = item.name, lastPosition = seconds, playbackSpeed = 1.0,
+              sid = 0, subDelay = 0, subSpeed = 1.0, secondarySid = 0,
+              secondarySubDelay = 0, aid = 0, audioDelay = 0,
+            ),
+          )
+        }
+      }
+      refreshKey++
+      after()
+    }
+  }
+
+  val deleteLauncher = rememberLauncherForActivityResult(
+    ActivityResultContracts.StartIntentSenderForResult(),
+  ) { refreshKey++ }
+  val writeLauncher = rememberLauncherForActivityResult(
+    ActivityResultContracts.StartIntentSenderForResult(),
+  ) { result ->
+    val pending = pendingRename
+    pendingRename = null
+    if (result.resultCode == android.app.Activity.RESULT_OK && pending != null) {
+      scope.launch {
+        val ok = withContext(Dispatchers.IO) { renameFile(context, pending.first, pending.second) }
+        toast(if (ok) "Renamed" else "Rename failed")
+        refreshKey++
+      }
+    }
+  }
+
+  fun doDelete(item: MediaLibraryItem) {
+    scope.launch {
+      try {
+        val deleted = withContext(Dispatchers.IO) {
+          context.contentResolver.delete(item.uri, null, null)
+        }
+        if (deleted > 0) {
+          withContext(Dispatchers.IO) {
+            App.graph.playbackStateRepository.deleteByTitle(item.name)
+          }
+          toast("Deleted")
+        } else {
+          toast("Delete failed")
+        }
+        refreshKey++
+      } catch (e: SecurityException) {
+        // Android 10+ scoped storage: ask the system for permission.
+        val sender = when {
+          Build.VERSION.SDK_INT >= Build.VERSION_CODES.R ->
+            MediaStore.createDeleteRequest(context.contentResolver, listOf(item.uri)).intentSender
+          Build.VERSION.SDK_INT == Build.VERSION_CODES.Q && e is RecoverableSecurityException ->
+            e.userAction.actionIntent.intentSender
+          else -> null
+        }
+        if (sender != null) {
+          deleteLauncher.launch(IntentSenderRequest.Builder(sender).build())
+        } else {
+          toast("Delete failed")
+        }
+      } catch (_: Exception) {
+        toast("Delete failed")
+      }
+    }
+  }
+
+  fun doRename(item: MediaLibraryItem, newName: String) {
+    scope.launch {
+      val ok = withContext(Dispatchers.IO) { renameFile(context, item, newName) }
+      if (ok) {
+        toast("Renamed")
+        refreshKey++
+      } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+        pendingRename = item to newName
+        val sender = MediaStore.createWriteRequest(
+          context.contentResolver, listOf(item.uri),
+        ).intentSender
+        writeLauncher.launch(IntentSenderRequest.Builder(sender).build())
+      } else {
+        toast("Rename failed")
+      }
+    }
+  }
 
   val permissionLauncher = rememberLauncherForActivityResult(
     ActivityResultContracts.RequestMultiplePermissions(),
@@ -170,6 +300,10 @@ internal fun MediaLibrary(modifier: Modifier = Modifier) {
   }
 
   Column(modifier = modifier.fillMaxSize()) {
+    Row(
+      modifier = Modifier.fillMaxWidth(),
+      verticalAlignment = Alignment.CenterVertically,
+    ) {
     OutlinedTextField(
       value = query,
       onValueChange = { query = it },
@@ -178,9 +312,28 @@ internal fun MediaLibrary(modifier: Modifier = Modifier) {
       singleLine = true,
       shape = RoundedCornerShape(50),
       modifier = Modifier
-        .fillMaxWidth()
-        .padding(horizontal = MaterialTheme.spacing.medium, vertical = MaterialTheme.spacing.smaller),
+        .weight(1f)
+        .padding(start = MaterialTheme.spacing.medium, top = MaterialTheme.spacing.smaller, bottom = MaterialTheme.spacing.smaller),
     )
+    IconButton(onClick = {
+      layout = if (layout == HomeLayout.Grid) HomeLayout.List else HomeLayout.Grid
+      context.getSharedPreferences("home", Context.MODE_PRIVATE).edit()
+        .putString("layout", if (layout == HomeLayout.List) "list" else "grid").apply()
+    }) {
+      Icon(
+        imageVector = if (layout == HomeLayout.Grid) {
+          Icons.Filled.ViewList
+        } else {
+          Icons.Filled.ViewModule
+        },
+        contentDescription = if (layout == HomeLayout.Grid) {
+          "Switch to list view"
+        } else {
+          "Switch to grid view"
+        },
+      )
+    }
+    }
     Box(modifier = Modifier.fillMaxSize()) {
       when (val current = state) {
         MediaLibraryState.Loading -> CircularProgressIndicator(
@@ -218,31 +371,167 @@ internal fun MediaLibrary(modifier: Modifier = Modifier) {
           if (filtered.isEmpty()) {
             MediaLibraryMessage(stringResource(R.string.home_media_no_results))
           } else {
-            LazyVerticalGrid(
-              columns = GridCells.Fixed(2),
-              modifier = Modifier.fillMaxSize(),
-              contentPadding = PaddingValues(
-                start = MaterialTheme.spacing.medium,
-                end = MaterialTheme.spacing.medium,
-                top = MaterialTheme.spacing.smaller,
-                bottom = 96.dp, // keep the last row clear of the stream FAB
-              ),
-              horizontalArrangement = Arrangement.spacedBy(MaterialTheme.spacing.medium),
-              verticalArrangement = Arrangement.spacedBy(MaterialTheme.spacing.medium),
-            ) {
-              items(filtered, key = { it.uri.toString() }) { item ->
-                MediaLibraryCard(
-                  item = item,
-                  watched = isWatched(item, playbackPositions),
-                  progress = progressFraction(item, playbackPositions),
-                  onClick = { HomeScreen.playFile(item.uri.toString(), context) },
-                )
+            if (layout == HomeLayout.Grid) {
+              LazyVerticalGrid(
+                columns = GridCells.Fixed(2),
+                modifier = Modifier.fillMaxSize(),
+                contentPadding = PaddingValues(
+                  start = MaterialTheme.spacing.medium,
+                  end = MaterialTheme.spacing.medium,
+                  top = MaterialTheme.spacing.smaller,
+                  bottom = 96.dp,
+                ),
+                horizontalArrangement = Arrangement.spacedBy(MaterialTheme.spacing.medium),
+                verticalArrangement = Arrangement.spacedBy(MaterialTheme.spacing.medium),
+              ) {
+                items(filtered, key = { it.uri.toString() }) { item ->
+                  MediaLibraryCard(
+                    item = item,
+                    watched = isWatched(item, playbackPositions),
+                    progress = progressFraction(item, playbackPositions),
+                    onClick = { HomeScreen.playFile(item.uri.toString(), context) },
+                    onLongClick = { menuItem = item },
+                  )
+                }
+              }
+            } else {
+              LazyColumn(
+                modifier = Modifier.fillMaxSize(),
+                contentPadding = PaddingValues(
+                  start = MaterialTheme.spacing.medium,
+                  end = MaterialTheme.spacing.medium,
+                  top = MaterialTheme.spacing.smaller,
+                  bottom = 96.dp,
+                ),
+                verticalArrangement = Arrangement.spacedBy(MaterialTheme.spacing.smaller),
+              ) {
+                listItems(filtered, key = { it.uri.toString() }) { item ->
+                  MediaLibraryRow(
+                    item = item,
+                    watched = isWatched(item, playbackPositions),
+                    progress = progressFraction(item, playbackPositions),
+                    onClick = { HomeScreen.playFile(item.uri.toString(), context) },
+                    onLongClick = { menuItem = item },
+                  )
+                }
               }
             }
           }
         }
       }
     }
+  }
+
+  // Long-press menu (no three-dot buttons anywhere).
+  menuItem?.let { item ->
+    val watched = isWatched(item, playbackPositions)
+    val progress = progressFraction(item, playbackPositions)
+    AlertDialog(
+      onDismissRequest = { menuItem = null },
+      title = { Text(item.name, maxLines = 2, overflow = TextOverflow.Ellipsis) },
+      text = {
+        Column {
+          MenuOption("Play") {
+            menuItem = null
+            HomeScreen.playFile(item.uri.toString(), context)
+          }
+          if (progress != null || watched) {
+            MenuOption("Play from start") {
+              menuItem = null
+              setPosition(item, 1) { HomeScreen.playFile(item.uri.toString(), context) }
+            }
+          }
+          MenuOption(if (watched) "Mark as unwatched" else "Mark as watched") {
+            menuItem = null
+            setPosition(item, if (watched) null else 0)
+          }
+          MenuOption("File info") { menuItem = null; infoItem = item }
+          MenuOption("Share") {
+            menuItem = null
+            val intent = Intent(Intent.ACTION_SEND).apply {
+              type = item.mimeType ?: "video/*"
+              putExtra(Intent.EXTRA_STREAM, item.uri)
+              addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
+            context.startActivity(Intent.createChooser(intent, item.name))
+          }
+          MenuOption("Rename") {
+            menuItem = null
+            renameText = item.name
+            renameItem = item
+          }
+          MenuOption("Delete") { menuItem = null; deleteItem = item }
+        }
+      },
+      confirmButton = {},
+      dismissButton = {
+        TextButton(onClick = { menuItem = null }) { Text("Cancel") }
+      },
+    )
+  }
+  infoItem?.let { item ->
+    AlertDialog(
+      onDismissRequest = { infoItem = null },
+      title = { Text("File info") },
+      text = {
+        Text(
+          listOfNotNull(
+            "Name: ${item.name}",
+            item.path?.let { "Path: $it" },
+            "Size: ${item.size.asHumanReadableByteCountBin()}",
+            if (item.width > 0 && item.height > 0) {
+              "Resolution: ${item.width} x ${item.height}"
+            } else {
+              null
+            },
+            item.duration?.takeIf { it > 0 }?.let { "Duration: ${formatDuration(it)}" },
+            item.mimeType?.let { "Format: $it" },
+          ).joinToString("\n"),
+        )
+      },
+      confirmButton = {
+        TextButton(onClick = { infoItem = null }) { Text("OK") }
+      },
+    )
+  }
+  deleteItem?.let { item ->
+    AlertDialog(
+      onDismissRequest = { deleteItem = null },
+      title = { Text("Delete file?") },
+      text = { Text("Delete ${item.name} from this device? This cannot be undone.") },
+      confirmButton = {
+        TextButton(onClick = { deleteItem = null; doDelete(item) }) { Text("Delete") }
+      },
+      dismissButton = {
+        TextButton(onClick = { deleteItem = null }) { Text("Cancel") }
+      },
+    )
+  }
+  renameItem?.let { item ->
+    AlertDialog(
+      onDismissRequest = { renameItem = null },
+      title = { Text("Rename") },
+      text = {
+        OutlinedTextField(
+          value = renameText,
+          onValueChange = { renameText = it },
+          singleLine = true,
+        )
+      },
+      confirmButton = {
+        TextButton(
+          onClick = {
+            renameItem = null
+            if (renameText.isNotBlank() && renameText != item.name) {
+              doRename(item, renameText.trim())
+            }
+          },
+        ) { Text("Rename") }
+      },
+      dismissButton = {
+        TextButton(onClick = { renameItem = null }) { Text("Cancel") }
+      },
+    )
   }
 }
 
@@ -266,6 +555,164 @@ private fun isWatched(item: MediaLibraryItem, positions: Map<String, Int>): Bool
   return durationMs > 0 && lastPosition * 1000L >= durationMs * 9 / 10
 }
 
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun MenuOption(text: String, onClick: () -> Unit) {
+  Text(
+    text = text,
+    style = MaterialTheme.typography.bodyLarge,
+    color = MaterialTheme.colorScheme.onSurface,
+    modifier = Modifier
+      .fillMaxWidth()
+      .combinedClickable(onClick = onClick)
+      .padding(vertical = 12.dp),
+  )
+}
+
+private fun renameFile(context: Context, item: MediaLibraryItem, newName: String): Boolean =
+  try {
+    val values = ContentValues().apply {
+      put(MediaStore.MediaColumns.DISPLAY_NAME, newName)
+    }
+    context.contentResolver.update(item.uri, values, null, null) > 0
+  } catch (_: Exception) {
+    false
+  }
+
+// Plain thin progress bar. Material3 LinearProgressIndicator draws a
+// stop-indicator dot at the end of the track, which Rahul did not want.
+@Composable
+private fun PlainProgressBar(progress: Float, modifier: Modifier = Modifier) {
+  Box(
+    modifier = modifier
+      .fillMaxWidth()
+      .height(3.dp)
+      .clip(RoundedCornerShape(2.dp))
+      .background(MaterialTheme.colorScheme.surfaceContainerHigh),
+  ) {
+    Box(
+      modifier = Modifier
+        .fillMaxWidth(progress.coerceIn(0f, 1f))
+        .height(3.dp)
+        .background(MaterialTheme.colorScheme.primary),
+    )
+  }
+}
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun MediaLibraryRow(
+  item: MediaLibraryItem,
+  watched: Boolean,
+  progress: Float?,
+  onClick: () -> Unit,
+  onLongClick: () -> Unit,
+) {
+  val context = LocalContext.current
+  val thumbnail by produceState<Bitmap?>(initialValue = null, item.uri) {
+    value = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+      withContext(Dispatchers.IO) {
+        try {
+          context.contentResolver.loadThumbnail(item.uri, Size(512, 288), null)
+        } catch (_: Exception) {
+          null
+        }
+      }
+    } else {
+      null
+    }
+  }
+  Row(
+    modifier = Modifier
+      .fillMaxWidth()
+      .clip(RoundedCornerShape(12.dp))
+      .combinedClickable(onClick = onClick, onLongClick = onLongClick)
+      .padding(vertical = 4.dp),
+    verticalAlignment = Alignment.CenterVertically,
+  ) {
+    Box(
+      modifier = Modifier
+        .width(128.dp)
+        .aspectRatio(16f / 9f)
+        .clip(RoundedCornerShape(12.dp))
+        .background(MaterialTheme.colorScheme.surfaceContainerHigh),
+      contentAlignment = Alignment.Center,
+    ) {
+      val bitmap = thumbnail
+      if (bitmap != null) {
+        Image(
+          bitmap = bitmap.asImageBitmap(),
+          contentDescription = null,
+          contentScale = ContentScale.Crop,
+          modifier = Modifier.fillMaxSize(),
+        )
+      } else {
+        Icon(
+          imageVector = Icons.Filled.Movie,
+          contentDescription = null,
+          tint = MaterialTheme.colorScheme.primary,
+          modifier = Modifier.size(32.dp),
+        )
+      }
+      if (watched) {
+        Box(
+          modifier = Modifier
+            .align(Alignment.TopStart)
+            .padding(4.dp)
+            .size(20.dp)
+            .clip(CircleShape)
+            .background(MaterialTheme.colorScheme.primary),
+          contentAlignment = Alignment.Center,
+        ) {
+          Icon(
+            imageVector = Icons.Filled.Check,
+            contentDescription = stringResource(R.string.home_media_watched),
+            tint = MaterialTheme.colorScheme.onPrimary,
+            modifier = Modifier.size(13.dp),
+          )
+        }
+      }
+      item.duration?.takeIf { it > 0 }?.let { duration ->
+        Text(
+          text = formatDuration(duration),
+          color = Color.White,
+          style = MaterialTheme.typography.labelSmall,
+          modifier = Modifier
+            .align(Alignment.BottomEnd)
+            .padding(4.dp)
+            .clip(RoundedCornerShape(4.dp))
+            .background(Color.Black.copy(alpha = 0.65f))
+            .padding(horizontal = 4.dp, vertical = 1.dp),
+        )
+      }
+    }
+    Column(
+      modifier = Modifier
+        .weight(1f)
+        .padding(start = MaterialTheme.spacing.smaller),
+    ) {
+      Text(
+        text = item.name,
+        color = MaterialTheme.colorScheme.onSurface,
+        style = MaterialTheme.typography.bodyMedium,
+        maxLines = 2,
+        overflow = TextOverflow.Ellipsis,
+      )
+      if (progress != null) {
+        PlainProgressBar(progress, modifier = Modifier.padding(top = 4.dp))
+      }
+      Text(
+        text = metadataLine(item),
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        style = MaterialTheme.typography.bodySmall,
+        maxLines = 1,
+        overflow = TextOverflow.Ellipsis,
+      )
+    }
+  }
+}
+
 @Composable
 private fun MediaLibraryMessage(text: String) {
   Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
@@ -279,12 +726,14 @@ private fun MediaLibraryMessage(text: String) {
   }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun MediaLibraryCard(
   item: MediaLibraryItem,
   watched: Boolean,
   progress: Float?,
   onClick: () -> Unit,
+  onLongClick: () -> Unit,
 ) {
   val context = LocalContext.current
   val thumbnail by produceState<Bitmap?>(initialValue = null, item.uri) {
@@ -303,7 +752,7 @@ private fun MediaLibraryCard(
   Column(
     modifier = Modifier
       .clip(RoundedCornerShape(12.dp))
-      .clickable(onClick = onClick),
+      .combinedClickable(onClick = onClick, onLongClick = onLongClick),
   ) {
     Box(
       modifier = Modifier
@@ -371,14 +820,7 @@ private fun MediaLibraryCard(
       modifier = Modifier.padding(top = 6.dp),
     )
     if (progress != null) {
-      LinearProgressIndicator(
-        progress = { progress },
-        modifier = Modifier
-          .fillMaxWidth()
-          .padding(top = 4.dp),
-        color = MaterialTheme.colorScheme.primary,
-        trackColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-      )
+      PlainProgressBar(progress, modifier = Modifier.padding(top = 4.dp))
     }
     Text(
       text = metadataLine(item),
@@ -449,6 +891,10 @@ private fun queryCollection(
   }
   projection += MediaStore.Video.Media.WIDTH
   projection += MediaStore.Video.Media.HEIGHT
+  projection += MediaStore.MediaColumns.MIME_TYPE
+  if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+    projection += MediaStore.MediaColumns.RELATIVE_PATH
+  }
   val items = mutableListOf<MediaLibraryItem>()
   context.contentResolver.query(
     collection,
@@ -464,6 +910,12 @@ private fun queryCollection(
     val durationColumn = cursor.getColumnIndex(MediaStore.MediaColumns.DURATION)
     val widthColumn = cursor.getColumnIndex(MediaStore.Video.Media.WIDTH)
     val heightColumn = cursor.getColumnIndex(MediaStore.Video.Media.HEIGHT)
+    val mimeColumn = cursor.getColumnIndex(MediaStore.MediaColumns.MIME_TYPE)
+    val pathColumn = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+      cursor.getColumnIndex(MediaStore.MediaColumns.RELATIVE_PATH)
+    } else {
+      -1
+    }
     while (cursor.moveToNext()) {
       val name = cursor.getString(nameColumn) ?: continue
       items += MediaLibraryItem(
@@ -479,6 +931,8 @@ private fun queryCollection(
         isVideo = true,
         width = if (widthColumn >= 0 && !cursor.isNull(widthColumn)) cursor.getInt(widthColumn) else 0,
         height = if (heightColumn >= 0 && !cursor.isNull(heightColumn)) cursor.getInt(heightColumn) else 0,
+        mimeType = if (mimeColumn >= 0) cursor.getString(mimeColumn) else null,
+        path = if (pathColumn >= 0) cursor.getString(pathColumn) else null,
       )
     }
   }

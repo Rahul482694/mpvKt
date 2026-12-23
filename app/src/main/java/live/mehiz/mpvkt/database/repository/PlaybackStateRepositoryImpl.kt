@@ -20,6 +20,10 @@ class PlaybackStateRepositoryImpl(private val database: MpvKtDatabase) : Playbac
   override suspend fun getAllPlaybackStates(): List<PlaybackStateEntity> =
     database.videoDataDao().getAllPlaybackStates()
 
+  override suspend fun deleteByTitle(mediaTitle: String) {
+    database.videoDataDao().deleteByTitle(mediaTitle)
+  }
+
   override suspend fun clearAllPlaybackStates() {
     database.videoDataDao().clearAllPlaybackStates()
   }

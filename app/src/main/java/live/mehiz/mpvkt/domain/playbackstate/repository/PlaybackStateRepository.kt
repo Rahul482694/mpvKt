@@ -10,5 +10,7 @@ interface PlaybackStateRepository {
 
   suspend fun getAllPlaybackStates(): List<PlaybackStateEntity>
 
+  suspend fun deleteByTitle(mediaTitle: String)
+
   suspend fun clearAllPlaybackStates()
 }

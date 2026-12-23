@@ -237,6 +237,50 @@ def main():
     )
     check_no_overflow("home-media")
 
+    # Long-press menu (no three-dot buttons): menu opens, delete asks
+    # for confirmation, Cancel keeps the file.
+    tree = dump("home-media")
+    node = find(tree, text="sample-video.mp4")
+    if node is not None:
+        x1, y1, x2, y2 = bounds(node)
+        cx, cy = (x1 + x2) // 2, (y1 + y2) // 2
+        adb("shell", "input", "swipe", str(cx), str(cy), str(cx), str(cy), "900")
+        time.sleep(2)
+        tree = dump("home-long-press-menu")
+        record(
+            "long-press menu opens",
+            find(tree, text="File info") is not None
+            and find(tree, text="Delete") is not None
+            and find(tree, text="Mark as watched", contains=True) is not None,
+        )
+        if tap_text("home-long-press-menu", "Delete", wait=2):
+            check_text("home-delete-confirm", "Delete file?")
+            tap_text("home-delete-confirm", "Cancel", wait=2)
+            record(
+                "delete cancel keeps file",
+                find(dump("home-media"), text="sample-video.mp4") is not None,
+            )
+    else:
+        record("long-press menu opens", False, "sample video not found")
+
+    # Layout toggle: grid -> list, persists across restart, back to grid.
+    if tap_desc("home-media", "Switch to list view", wait=2):
+        record(
+            "list view shows video",
+            find(dump("home-list"), text="sample-video.mp4") is not None
+            and find(dump("home-list"), desc="Switch to grid view") is not None,
+        )
+        adb("shell", "am", "force-stop", PKG)
+        time.sleep(2)
+        adb("shell", "am", "start", "-n", f"{PKG}/live.mehiz.mpvkt.MainActivity")
+        time.sleep(5)
+        wait_text("home-list-restart", "sample-video.mp4")
+        record(
+            "list view persists after restart",
+            find(dump("home-list-restart"), desc="Switch to grid view") is not None,
+        )
+        tap_desc("home-list-restart", "Switch to grid view", wait=2)
+
     # Search filters the grid.
     if tap_text("home-media", "Search videos", wait=1):
         adb("shell", "input", "text", "sample-video")
