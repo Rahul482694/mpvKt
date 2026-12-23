@@ -54,7 +54,10 @@ import androidx.compose.ui.unit.dp
 import androidx.core.net.toUri
 import com.github.k1rakishou.fsaf.FileManager
 import `is`.xyz.mpv.Utils.PROTOCOLS
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
@@ -74,6 +77,10 @@ object HomeScreen : Screen {
     val scope = rememberCoroutineScope()
     var showUrlDialog by remember { mutableStateOf(false) }
     var resolving by remember { mutableStateOf(false) }
+    var resolveStatus by remember { mutableStateOf("") }
+    var resolveElapsed by remember { mutableStateOf(0) }
+    val resolver = remember { YtDlpResolver() }
+    var resolveJob by remember { mutableStateOf<Job?>(null) }
     var resolveError by remember { mutableStateOf<String?>(null) }
     var savedLinks by remember { mutableStateOf<List<SavedLink>>(emptyList()) }
 
@@ -84,23 +91,36 @@ object HomeScreen : Screen {
       if (url.isEmpty() || resolving) return
       resolving = true
       resolveError = null
-      scope.launch {
+      resolveStatus = context.getString(R.string.home_resolving_ytdlp)
+      resolveElapsed = 0
+      resolveJob = scope.launch {
+        val ticker = launch {
+          while (true) {
+            delay(1000)
+            resolveElapsed += 1
+          }
+        }
         try {
           val resumeSeconds = NetworkHistory.get(context, url)?.positionSeconds ?: 0
           NetworkHistory.recordOpened(context, url, null)
           val resolved = if (isDirectMediaUrl(url)) {
             ResolvedStream(url, null, emptyMap())
           } else {
-            withContext(Dispatchers.IO) { resolveWithYtDlp(context, url) }
+            resolver.resolve(context, url) { resolveStatus = it }
           }
           NetworkHistory.recordOpened(context, url, resolved.title)
           showUrlDialog = false
           playNetworkStream(context, url, resolved, resumeSeconds)
+        } catch (e: CancellationException) {
+          // User cancelled: process already destroyed, dialog stays open.
+          resolveError = null
         } catch (e: Throwable) { // yt-dlp init can throw Error (e.g. ExceptionInInitializerError), not just Exception
           resolveError = e.message?.takeIf { it.isNotBlank() }
             ?: context.getString(R.string.home_resolve_failed)
         } finally {
+          ticker.cancel()
           resolving = false
+          resolveJob = null
           savedLinks = NetworkHistory.list(context)
         }
       }
@@ -181,7 +201,7 @@ object HomeScreen : Screen {
       val urlText = uri.text.toString()
       val isUrlValid = urlText.isBlank() || isURLValid(urlText)
       AlertDialog(
-        onDismissRequest = { if (!resolving) showUrlDialog = false },
+        onDismissRequest = { if (resolving) { resolver.cancel(); resolveJob?.cancel() } else showUrlDialog = false },
         title = { Text(stringResource(R.string.home_open_url)) },
         text = {
           Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -210,7 +230,7 @@ object HomeScreen : Screen {
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
               ) {
                 CircularProgressIndicator(modifier = Modifier.size(20.dp))
-                Text(stringResource(R.string.home_resolving_ytdlp))
+                Text("$resolveStatus ${resolveElapsed}s / ${YTDLP_RESOLVE_TIMEOUT_MS / 1000}s")
               }
             }
             if (savedLinks.isNotEmpty()) {
@@ -285,7 +305,14 @@ object HomeScreen : Screen {
           }
         },
         dismissButton = {
-          TextButton(onClick = { showUrlDialog = false }, enabled = !resolving) {
+          TextButton(onClick = {
+            if (resolving) {
+              resolver.cancel()
+              resolveJob?.cancel()
+            } else {
+              showUrlDialog = false
+            }
+          }) {
             Text(stringResource(R.string.generic_cancel))
           }
         },

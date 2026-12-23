@@ -4,6 +4,16 @@ import android.content.Context
 import android.util.Log
 import com.yausername.youtubedl_android.YoutubeDL
 import com.yausername.youtubedl_android.YoutubeDLRequest
+import java.util.UUID
+import java.util.concurrent.atomic.AtomicBoolean
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.TimeoutCancellationException
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeout
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -132,15 +142,27 @@ private const val YTDLP_PREFS = "ytdlp"
 private const val YTDLP_LAST_UPDATE = "last_update"
 private const val YTDLP_UPDATE_INTERVAL_MS = 7L * 24 * 60 * 60 * 1000
 
-// Format fallback chain: separate best video+audio up to 1080p (mpv plays
-// the audio as an external track, no ffmpeg merge needed), then combined
-// formats, then anything. YouTube's SABR forcing often removes combined
-// web formats, so never hard-fail on one selector.
-private val FORMAT_CHAIN = listOf(
-  "bv*[height<=1080]+ba/b[height<=1080][vcodec!=none][acodec!=none]/b[vcodec!=none][acodec!=none]/b",
-  "b[height<=1080]/best[height<=1080]/b/best",
-  "best",
+// One primary attempt (android,ios clients avoid SABR, separate
+// video+audio up to 1080p, mpv plays audio as external track), and at
+// most one retry with other clients + combined format on failure.
+// Never the old 3-format x 4-client chain: on a slow phone each full
+// yt-dlp run can take minutes.
+private data class ResolveAttempt(val clients: String, val format: String, val label: String)
+
+private val RESOLVE_ATTEMPTS = listOf(
+  ResolveAttempt(
+    "android,ios",
+    "bv*[height<=1080]+ba/b[height<=1080][vcodec!=none][acodec!=none]/b",
+    "Resolving with yt-dlp…",
+  ),
+  ResolveAttempt(
+    "tv,web_safari",
+    "b[height<=1080]/best[height<=1080]/b/best",
+    "Retrying with another format…",
+  ),
 )
+
+internal const val YTDLP_RESOLVE_TIMEOUT_MS = 60_000L
 
 // Short, clean user-facing error: drop WARNING lines (old version,
 // ffmpeg-location, SABR notices) and keep only the ERROR line.
@@ -166,56 +188,163 @@ private fun ensureYtDlp(context: Context) {
       ytdlpInitialised = true
     }
   }
-  // Keep yt-dlp current: the bundled copy ages out (YouTube breaks old
-  // extractors, e.g. SABR). Update from the nightly channel at most
-  // weekly; a failed update keeps the existing binary.
+}
+
+private val ytdlpUpdating = AtomicBoolean(false)
+
+// Weekly nightly update, but NEVER in front of playback: it runs in the
+// background after a successful resolve (the old code updated before the
+// first resolve, which on a slow phone/network looked like a hang).
+// Attempt time is recorded first so a failed update is not retried on
+// every tap.
+private fun scheduleYtDlpUpdate(context: Context) {
   val prefs = context.getSharedPreferences(YTDLP_PREFS, Context.MODE_PRIVATE)
   val last = prefs.getLong(YTDLP_LAST_UPDATE, 0L)
-  if (System.currentTimeMillis() - last > YTDLP_UPDATE_INTERVAL_MS) {
+  if (System.currentTimeMillis() - last <= YTDLP_UPDATE_INTERVAL_MS) return
+  if (!ytdlpUpdating.compareAndSet(false, true)) return
+  prefs.edit().putLong(YTDLP_LAST_UPDATE, System.currentTimeMillis()).apply()
+  CoroutineScope(Dispatchers.IO).launch {
     try {
       val status = YoutubeDL.getInstance()
         .updateYoutubeDL(context.applicationContext, YoutubeDL.UpdateChannel.NIGHTLY)
-      Log.i("mpvKt", "yt-dlp update: $status")
-      prefs.edit().putLong(YTDLP_LAST_UPDATE, System.currentTimeMillis()).apply()
+      Log.i("mpvKt", "yt-dlp background update: $status")
     } catch (t: Throwable) {
-      Log.w("mpvKt", "yt-dlp update failed, keeping bundled version", t)
+      Log.w("mpvKt", "yt-dlp background update failed, keeping existing version", t)
+    } finally {
+      ytdlpUpdating.set(false)
     }
   }
 }
 
 /**
- * Resolve a page link to a playable stream with the bundled yt-dlp
- * (auto-updated weekly from nightly; no FFmpeg needed for extraction).
+ * Resolves page links with a hard total budget and a killable process:
+ * [cancel] (user tap or timeout) destroys the yt-dlp process instead of
+ * leaving it running behind a stuck spinner.
  */
-internal fun resolveWithYtDlp(context: Context, url: String): ResolvedStream {
-  ensureYtDlp(context)
-  var lastError: Throwable? = null
-  for (formatSelector in FORMAT_CHAIN) {
-    try {
+internal class YtDlpResolver {
+  @Volatile private var processId: String? = null
+
+  fun cancel() {
+    processId?.let { id ->
+      try {
+        YoutubeDL.getInstance().destroyProcessById(id)
+      } catch (t: Throwable) {
+        Log.w("mpvKt", "yt-dlp destroyProcessById failed", t)
+      }
+    }
+  }
+
+  suspend fun resolve(
+    context: Context,
+    url: String,
+    onStatus: (String) -> Unit = {},
+  ): ResolvedStream {
+    val deadline = System.currentTimeMillis() + YTDLP_RESOLVE_TIMEOUT_MS
+    var lastError: Throwable? = null
+    for ((index, attempt) in RESOLVE_ATTEMPTS.withIndex()) {
+      val remaining = deadline - System.currentTimeMillis()
+      if (remaining <= 5_000) break
+      onStatus(attempt.label)
+      try {
+        val resolved = runAttempt(context, url, attempt, remaining)
+        scheduleYtDlpUpdate(context)
+        return resolved
+      } catch (e: TimeoutCancellationException) {
+        throw IllegalStateException(
+          "Timed out after ${YTDLP_RESOLVE_TIMEOUT_MS / 1000}s — check connection and retry",
+          e,
+        )
+      } catch (e: CancellationException) {
+        throw e
+      } catch (t: Throwable) {
+        Log.w("mpvKt", "yt-dlp attempt ${index + 1} failed for $url", t)
+        lastError = t
+        // Only retry when the failure could be format/client related and
+        // there is real budget left; network errors fail fast.
+        val msg = t.message.orEmpty()
+        val retryable = listOf("format", "SABR", "initial data", "Requested")
+          .any { msg.contains(it, ignoreCase = true) }
+        if (!retryable) break
+      }
+    }
+    if (System.currentTimeMillis() >= deadline) {
+      throw IllegalStateException(
+        "Timed out after ${YTDLP_RESOLVE_TIMEOUT_MS / 1000}s — check connection and retry",
+        lastError,
+      )
+    }
+    throw IllegalStateException(cleanYtDlpError(lastError?.message), lastError)
+  }
+
+  private suspend fun runAttempt(
+    context: Context,
+    url: String,
+    attempt: ResolveAttempt,
+    timeoutMs: Long,
+  ): ResolvedStream = coroutineScope {
+    val id = "mpvkt-${UUID.randomUUID()}"
+    processId = id
+    val job = async(Dispatchers.IO) {
+      ensureYtDlp(context)
       val request = YoutubeDLRequest(url)
         .addOption("--no-playlist")
         .addOption("--no-warnings")
-        // Avoid the web client YouTube forces SABR streaming on.
-        .addOption("--extractor-args", "youtube:player_client=android,ios,tv,web_safari")
-        .addOption("-f", formatSelector)
-      val info = YoutubeDL.getInstance().getInfo(request)
-      val requested = info.requestedFormats.orEmpty().filter { !it.url.isNullOrBlank() }
-      val video = requested.firstOrNull { it.vcodec != null && it.vcodec != "none" }
-        ?: requested.firstOrNull()
-      val audio = requested.firstOrNull {
-        it !== video && (it.vcodec == null || it.vcodec == "none") &&
-          it.acodec != null && it.acodec != "none"
-      }
-      val fallback = info.formats?.filter { !it.url.isNullOrBlank() }
-        ?.maxWithOrNull(compareBy({ it.height }, { it.tbr }))
-      val streamUrl = video?.url ?: fallback?.url ?: info.url ?: info.manifestUrl
-        ?: throw IllegalStateException("yt-dlp returned no stream URL")
-      val headers = video?.httpHeaders ?: fallback?.httpHeaders ?: info.httpHeaders ?: emptyMap()
-      return ResolvedStream(streamUrl, info.title, headers, audio?.url)
-    } catch (t: Throwable) {
-      Log.w("mpvKt", "yt-dlp format '$formatSelector' failed for $url", t)
-      lastError = t
+        .addOption("--socket-timeout", "15")
+        .addOption("--retries", "2")
+        .addOption("--extractor-retries", "1")
+        .addOption("--extractor-args", "youtube:player_client=${attempt.clients}")
+        .addOption("-f", attempt.format)
+        .addOption("--dump-single-json")
+      val response = YoutubeDL.getInstance().execute(request, id) { _, _, _ -> }
+      parseResolved(response.out)
+    }
+    try {
+      withTimeout(timeoutMs) { job.await() }
+    } catch (e: TimeoutCancellationException) {
+      cancel()
+      throw e
+    } catch (e: CancellationException) {
+      cancel()
+      throw e
+    } finally {
+      if (processId == id) processId = null
     }
   }
-  throw IllegalStateException(cleanYtDlpError(lastError?.message), lastError)
+
+  private fun parseResolved(json: String): ResolvedStream {
+    val info = JSONObject(json.trim().lines().last { it.trim().startsWith("{") })
+    fun formats(key: String): List<JSONObject> {
+      val array = info.optJSONArray(key) ?: return emptyList()
+      return (0 until array.length()).map { array.getJSONObject(it) }
+        .filter { it.optString("url").isNotBlank() }
+    }
+    fun headersOf(obj: JSONObject?): Map<String, String> {
+      val headers = obj?.optJSONObject("http_headers") ?: return emptyMap()
+      return headers.keys().asSequence().associateWith { headers.optString(it) }
+    }
+    val requested = formats("requested_formats")
+    val video = requested.firstOrNull {
+      it.optString("vcodec").let { v -> v.isNotBlank() && v != "none" }
+    } ?: requested.firstOrNull()
+    val audio = requested.firstOrNull {
+      it !== video && it.optString("vcodec").let { v -> v.isBlank() || v == "none" } &&
+        it.optString("acodec").let { a -> a.isNotBlank() && a != "none" }
+    }
+    val fallback = formats("formats").maxWithOrNull(
+      compareBy({ it.optInt("height") }, { it.optDouble("tbr", 0.0) }),
+    )
+    val streamUrl = video?.optString("url")?.takeIf { it.isNotBlank() }
+      ?: fallback?.optString("url")?.takeIf { it.isNotBlank() }
+      ?: info.optString("url").takeIf { it.isNotBlank() }
+      ?: info.optString("manifest_url").takeIf { it.isNotBlank() }
+      ?: throw IllegalStateException("yt-dlp returned no stream URL")
+    val headers = headersOf(video).ifEmpty { headersOf(fallback) }
+      .ifEmpty { headersOf(info) }
+    return ResolvedStream(
+      streamUrl,
+      info.optString("title").takeIf { it.isNotBlank() },
+      headers,
+      audio?.optString("url")?.takeIf { it.isNotBlank() },
+    )
+  }
 }
