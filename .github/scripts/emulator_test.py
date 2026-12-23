@@ -254,7 +254,7 @@ def main():
             and find(tree, text="Mark as watched", contains=True) is not None,
         )
         if tap_text("home-long-press-menu", "Delete", wait=2):
-            check_text("home-delete-confirm", "Delete file?")
+            check_text("home-delete-confirm", "Permanently delete?")
             tap_text("home-delete-confirm", "Cancel", wait=2)
             record(
                 "delete cancel keeps file",
@@ -262,6 +262,34 @@ def main():
             )
     else:
         record("long-press menu opens", False, "sample video not found")
+
+    # Real permanent delete: copy the sample, delete the copy through
+    # the long-press menu, assert it is gone from MediaStore/storage.
+    adb("shell", "cp", "/sdcard/Movies/sample-video.mp4",
+        "/sdcard/Movies/sample-delete.mp4")
+    scan_media()
+    if wait_text("home-delete-copy", "sample-delete.mp4"):
+        tree = dump("home-delete-copy")
+        node = find(tree, text="sample-delete.mp4")
+        if node is not None:
+            x1, y1, x2, y2 = bounds(node)
+            cx, cy = (x1 + x2) // 2, (y1 + y2) // 2
+            adb("shell", "input", "swipe", str(cx), str(cy), str(cx), str(cy), "900")
+            time.sleep(2)
+            if tap_text("home-delete-menu", "Delete", wait=2):
+                tap_text("home-delete-confirm2", "Delete", wait=3)
+                # System delete-consent dialog (API 30+), if shown.
+                tap_permission(("Allow", "Delete", "OK"), "delete-consent")
+                time.sleep(2)
+                gone_grid = find(dump("home-after-delete"),
+                                 text="sample-delete.mp4") is None
+                ls = adb("shell", "ls", "/sdcard/Movies/sample-delete.mp4")
+                record("permanent delete removes file from storage",
+                       gone_grid and ls.returncode != 0,
+                       f"grid_gone={gone_grid} ls_rc={ls.returncode}")
+    else:
+        record("permanent delete removes file from storage", False,
+               "seeded copy never appeared")
 
     # Layout toggle: grid -> list, persists across restart, back to grid.
     if tap_desc("home-media", "Switch to list view", wait=2):

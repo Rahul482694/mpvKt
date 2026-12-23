@@ -155,6 +155,35 @@ internal fun MediaLibrary(modifier: Modifier = Modifier) {
   var renameItem by remember { mutableStateOf<MediaLibraryItem?>(null) }
   var renameText by remember { mutableStateOf("") }
   var pendingRename by remember { mutableStateOf<Pair<MediaLibraryItem, String>?>(null) }
+  var pendingDelete by remember { mutableStateOf<MediaLibraryItem?>(null) }
+
+  // True only when the MediaStore entry (and so the file) is really gone.
+  fun isGone(item: MediaLibraryItem): Boolean = try {
+    context.contentResolver.query(
+      item.uri, arrayOf(MediaStore.MediaColumns._ID), null, null, null,
+    )?.use { !it.moveToFirst() } ?: true
+  } catch (_: Exception) {
+    true
+  }
+
+  fun afterDelete(item: MediaLibraryItem) {
+    scope.launch {
+      val gone = withContext(Dispatchers.IO) { isGone(item) }
+      if (gone) {
+        withContext(Dispatchers.IO) {
+          App.graph.playbackStateRepository.deleteByTitle(item.name)
+          // Clear any saved link pointing at this file too.
+          NetworkHistory.list(context)
+            .filter { it.url == item.uri.toString() || it.title == item.name }
+            .forEach { NetworkHistory.remove(context, it.url) }
+        }
+        toast("Permanently deleted, ${item.size.asHumanReadableByteCountBin()} freed")
+      } else {
+        toast("Not deleted: file is still in storage")
+      }
+      refreshKey++
+    }
+  }
 
   fun toast(text: String) {
     android.widget.Toast.makeText(context, text, android.widget.Toast.LENGTH_SHORT).show()
@@ -184,7 +213,20 @@ internal fun MediaLibrary(modifier: Modifier = Modifier) {
 
   val deleteLauncher = rememberLauncherForActivityResult(
     ActivityResultContracts.StartIntentSenderForResult(),
-  ) { refreshKey++ }
+  ) { result ->
+    val item = pendingDelete
+    pendingDelete = null
+    if (item != null) {
+      if (result.resultCode == android.app.Activity.RESULT_OK) {
+        afterDelete(item)
+      } else {
+        toast("Delete cancelled: file kept in storage")
+        refreshKey++
+      }
+    } else {
+      refreshKey++
+    }
+  }
   val writeLauncher = rememberLauncherForActivityResult(
     ActivityResultContracts.StartIntentSenderForResult(),
   ) { result ->
@@ -206,14 +248,11 @@ internal fun MediaLibrary(modifier: Modifier = Modifier) {
           context.contentResolver.delete(item.uri, null, null)
         }
         if (deleted > 0) {
-          withContext(Dispatchers.IO) {
-            App.graph.playbackStateRepository.deleteByTitle(item.name)
-          }
-          toast("Deleted")
+          afterDelete(item)
         } else {
-          toast("Delete failed")
+          toast("Delete failed: file is still in storage")
+          refreshKey++
         }
-        refreshKey++
       } catch (e: SecurityException) {
         // Android 10+ scoped storage: ask the system for permission.
         val sender = when {
@@ -224,12 +263,14 @@ internal fun MediaLibrary(modifier: Modifier = Modifier) {
           else -> null
         }
         if (sender != null) {
+          // createDeleteRequest permanently deletes (not trash/recycle bin).
+          pendingDelete = item
           deleteLauncher.launch(IntentSenderRequest.Builder(sender).build())
         } else {
-          toast("Delete failed")
+          toast("Delete failed: permission denied, file kept")
         }
       } catch (_: Exception) {
-        toast("Delete failed")
+        toast("Delete failed: file is still in storage")
       }
     }
   }
@@ -497,8 +538,14 @@ internal fun MediaLibrary(modifier: Modifier = Modifier) {
   deleteItem?.let { item ->
     AlertDialog(
       onDismissRequest = { deleteItem = null },
-      title = { Text("Delete file?") },
-      text = { Text("Delete ${item.name} from this device? This cannot be undone.") },
+      title = { Text("Permanently delete?") },
+      text = {
+        Text(
+          "Permanently delete ${item.name} from storage? " +
+            "This frees ${item.size.asHumanReadableByteCountBin()}, does not go to any " +
+            "recycle bin, and cannot be undone.",
+        )
+      },
       confirmButton = {
         TextButton(onClick = { deleteItem = null; doDelete(item) }) { Text("Delete") }
       },
