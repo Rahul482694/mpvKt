@@ -144,27 +144,35 @@ internal const val YTDLP_CHANNEL = "channel"
 internal const val YTDLP_AUTO_UPDATE = "auto_update_weekly"
 private const val YTDLP_UPDATE_INTERVAL_MS = 7L * 24 * 60 * 60 * 1000
 
-// One primary attempt (android,ios clients avoid SABR, separate
-// video+audio up to 1080p, mpv plays audio as external track), and at
-// most one retry with other clients + combined format on failure.
-// Never the old 3-format x 4-client chain: on a slow phone each full
-// yt-dlp run can take minutes.
-private data class ResolveAttempt(val clients: String, val format: String, val label: String)
+// Fast path first: yt-dlp's own maintained default client set (in
+// Dec 2026 that is tv_samsung/visionos logged-out). Hardcoding
+// android,ios broke: those clients now need PO tokens / hit SABR and
+// burned the whole budget retrying. player_skip=webpage drops one
+// slow webpage fetch. Fallback: android client, single muxed format
+// (one URL, no separate audio) if the default set returns nothing.
+private data class ResolveAttempt(
+  val extractorArgs: String?,
+  val format: String,
+  val label: String,
+  val timeoutMs: Long,
+)
 
 private val RESOLVE_ATTEMPTS = listOf(
   ResolveAttempt(
-    "android,ios",
+    "youtube:player_skip=webpage",
     "bv*[height<=1080]+ba/b[height<=1080][vcodec!=none][acodec!=none]/b",
     "Resolving with yt-dlp…",
+    25_000,
   ),
   ResolveAttempt(
-    "tv,web_safari",
-    "b[height<=1080]/best[height<=1080]/b/best",
+    "youtube:player_client=android",
+    "b[height<=720][vcodec!=none][acodec!=none]/b",
     "Retrying with another format…",
+    15_000,
   ),
 )
 
-internal const val YTDLP_RESOLVE_TIMEOUT_MS = 60_000L
+internal const val YTDLP_RESOLVE_TIMEOUT_MS = 40_000L
 
 // Short, clean user-facing error: drop WARNING lines (old version,
 // ffmpeg-location, SABR notices) and keep only the ERROR line.
@@ -215,6 +223,81 @@ private fun scheduleYtDlpUpdate(context: Context) {
       Log.w("mpvKt", "yt-dlp background update failed, keeping existing version", t)
     } finally {
       ytdlpUpdating.set(false)
+    }
+  }
+}
+
+
+// Resolved googlevideo URLs stay valid for hours; caching makes
+// re-opening a recent link instant instead of re-running yt-dlp.
+private const val RESOLVE_CACHE_KEY = "resolve_cache"
+private const val RESOLVE_CACHE_TTL_MS = 4L * 60 * 60 * 1000
+
+private fun cachedStream(context: Context, url: String): ResolvedStream? = try {
+  val raw = context.getSharedPreferences(YTDLP_PREFS, Context.MODE_PRIVATE)
+    .getString(RESOLVE_CACHE_KEY, null)
+  val entry = raw?.let { JSONObject(it).optJSONObject(url) }
+  if (entry == null ||
+    System.currentTimeMillis() - entry.optLong("at") > RESOLVE_CACHE_TTL_MS
+  ) {
+    null
+  } else {
+    val headers = entry.optJSONObject("headers")?.let { h ->
+      h.keys().asSequence().associateWith { h.optString(it) }
+    } ?: emptyMap()
+    ResolvedStream(
+      entry.getString("stream"),
+      entry.optString("title").ifBlank { null },
+      headers,
+      entry.optString("audio").ifBlank { null },
+    )
+  }
+} catch (_: Exception) {
+  null
+}
+
+private fun cacheStream(context: Context, url: String, resolved: ResolvedStream) {
+  try {
+    val prefs = context.getSharedPreferences(YTDLP_PREFS, Context.MODE_PRIVATE)
+    val all = prefs.getString(RESOLVE_CACHE_KEY, null)
+      ?.let { JSONObject(it) } ?: JSONObject()
+    // Drop expired entries so the cache cannot grow unbounded.
+    val now = System.currentTimeMillis()
+    all.keys().asSequence().toList().forEach { key ->
+      if (now - all.optJSONObject(key)?.optLong("at", 0L)!! > RESOLVE_CACHE_TTL_MS) {
+        all.remove(key)
+      }
+    }
+    all.put(
+      url,
+      JSONObject()
+        .put("at", now)
+        .put("stream", resolved.streamUrl)
+        .put("title", resolved.title ?: "")
+        .put("audio", resolved.audioUrl ?: "")
+        .put("headers", JSONObject(resolved.headers)),
+    )
+    prefs.edit().putString(RESOLVE_CACHE_KEY, all.toString()).apply()
+  } catch (_: Exception) {
+    // Cache is best-effort only.
+  }
+}
+
+/**
+ * Warm up on home-screen start, off the playback path: unpack/init the
+ * Python runtime once and, if yt-dlp is stale, update it in the
+ * background. The bundled yt-dlp in youtubedl-android 0.18.1 is from
+ * Nov 2025; without this, the first resolve after install ran an
+ * ancient extractor against current YouTube and timed out, and the
+ * old update-after-success rule meant a failing resolve never updated.
+ */
+internal fun prewarmYtDlp(context: Context) {
+  CoroutineScope(Dispatchers.IO).launch {
+    try {
+      ensureYtDlp(context)
+      scheduleYtDlpUpdate(context)
+    } catch (t: Throwable) {
+      Log.w("mpvKt", "yt-dlp prewarm failed", t)
     }
   }
 }
@@ -279,6 +362,7 @@ internal class YtDlpResolver {
     url: String,
     onStatus: (String) -> Unit = {},
   ): ResolvedStream {
+    cachedStream(context, url)?.let { return it }
     val deadline = System.currentTimeMillis() + YTDLP_RESOLVE_TIMEOUT_MS
     var lastError: Throwable? = null
     for ((index, attempt) in RESOLVE_ATTEMPTS.withIndex()) {
@@ -286,14 +370,16 @@ internal class YtDlpResolver {
       if (remaining <= 5_000) break
       onStatus(attempt.label)
       try {
-        val resolved = runAttempt(context, url, attempt, remaining)
+        val resolved = runAttempt(context, url, attempt, minOf(remaining, attempt.timeoutMs))
+        cacheStream(context, url, resolved)
         scheduleYtDlpUpdate(context)
         return resolved
       } catch (e: TimeoutCancellationException) {
-        throw IllegalStateException(
-          "Timed out after ${YTDLP_RESOLVE_TIMEOUT_MS / 1000}s — check connection and retry",
-          e,
-        )
+        // This attempt hung; kill it (runAttempt already did) and try
+        // the next client instead of eating the whole budget.
+        Log.w("mpvKt", "yt-dlp attempt ${index + 1} timed out for $url")
+        lastError = e
+        if (System.currentTimeMillis() >= deadline) break
       } catch (e: CancellationException) {
         throw e
       } catch (t: Throwable) {
@@ -307,9 +393,46 @@ internal class YtDlpResolver {
         if (!retryable) break
       }
     }
-    if (System.currentTimeMillis() >= deadline) {
+    // Stale extractor is the usual cause of total failure: if yt-dlp
+    // has not been updated in the last day, update it now (shown to
+    // the user) and retry the fast attempt once.
+    val prefs = context.getSharedPreferences(YTDLP_PREFS, Context.MODE_PRIVATE)
+    val lastUpdate = prefs.getLong(YTDLP_LAST_UPDATE, 0L)
+    if (System.currentTimeMillis() - lastUpdate > 24L * 60 * 60 * 1000 &&
+      ytdlpUpdating.compareAndSet(false, true)
+    ) {
+      try {
+        onStatus("Updating yt-dlp, then retrying…")
+        val updated = try {
+          kotlinx.coroutines.withContext(Dispatchers.IO) {
+            ensureYtDlp(context)
+            YoutubeDL.getInstance()
+              .updateYoutubeDL(context.applicationContext, ytDlpChannel(context))
+          }
+          prefs.edit().putLong(YTDLP_LAST_UPDATE, System.currentTimeMillis()).apply()
+          true
+        } catch (t: Throwable) {
+          Log.w("mpvKt", "yt-dlp update before retry failed", t)
+          false
+        }
+        if (updated) {
+          val attempt = RESOLVE_ATTEMPTS.first()
+          onStatus(attempt.label)
+          val resolved = runAttempt(context, url, attempt, attempt.timeoutMs)
+          cacheStream(context, url, resolved)
+          return resolved
+        }
+      } catch (e: CancellationException) {
+        throw e
+      } catch (t: Throwable) {
+        lastError = t
+      } finally {
+        ytdlpUpdating.set(false)
+      }
+    }
+    if (lastError is TimeoutCancellationException) {
       throw IllegalStateException(
-        "Timed out after ${YTDLP_RESOLVE_TIMEOUT_MS / 1000}s — check connection and retry",
+        "Timed out — check connection and retry",
         lastError,
       )
     }
@@ -329,10 +452,12 @@ internal class YtDlpResolver {
       val request = YoutubeDLRequest(url)
         .addOption("--no-playlist")
         .addOption("--no-warnings")
-        .addOption("--socket-timeout", "15")
-        .addOption("--retries", "2")
-        .addOption("--extractor-retries", "1")
-        .addOption("--extractor-args", "youtube:player_client=${attempt.clients}")
+        .addOption("--socket-timeout", "10")
+        .addOption("--retries", "1")
+        .addOption("--extractor-retries", "0")
+        apply {
+          attempt.extractorArgs?.let { addOption("--extractor-args", it) }
+        }
         .addOption("-f", attempt.format)
         .addOption("--dump-single-json")
       val response = YoutubeDL.getInstance().execute(request, id) { _, _, _ -> }

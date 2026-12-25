@@ -85,7 +85,7 @@ object HomeScreen : Screen {
     var resolveError by remember { mutableStateOf<String?>(null) }
     var savedLinks by remember { mutableStateOf<List<SavedLink>>(emptyList()) }
     var appUpdate by remember { mutableStateOf<AppRelease?>(null) }
-    LaunchedEffect(Unit) { appUpdate = checkForAppUpdate(context) }
+    LaunchedEffect(Unit) { appUpdate = checkForAppUpdate(context); prewarmYtDlp(context) }
 
     // Open a network link: save it, resolve page links with yt-dlp, resume
     // where he left off. Direct media links play without yt-dlp.

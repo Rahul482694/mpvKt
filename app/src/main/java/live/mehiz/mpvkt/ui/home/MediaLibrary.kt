@@ -218,7 +218,29 @@ internal fun MediaLibrary(modifier: Modifier = Modifier) {
     pendingDelete = null
     if (item != null) {
       if (result.resultCode == android.app.Activity.RESULT_OK) {
-        afterDelete(item)
+        // Android 10 (RecoverableSecurityException consent) only GRANTS
+        // write permission; it does not delete anything. Android 11+
+        // createDeleteRequest deletes itself. Either way, retry the
+        // delete now that consent is granted, then verify gone. This
+        // was the "needs two Delete attempts" bug on the Galaxy A7:
+        // first flow only granted permission, second deleted instantly.
+        scope.launch {
+          withContext(Dispatchers.IO) {
+            try {
+              context.contentResolver.delete(item.uri, null, null)
+            } catch (_: Exception) {
+              // Already deleted by the system (Android 11+), or still
+              // denied; afterDelete verifies which and reports honestly.
+            }
+            // MediaStore can lag a moment behind the consent result.
+            var tries = 0
+            while (!isGone(item) && tries < 5) {
+              kotlinx.coroutines.delay(300)
+              tries++
+            }
+          }
+          afterDelete(item)
+        }
       } else {
         toast("Delete cancelled: file kept in storage")
         refreshKey++
@@ -249,6 +271,15 @@ internal fun MediaLibrary(modifier: Modifier = Modifier) {
         }
         if (deleted > 0) {
           afterDelete(item)
+        } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+          // No exception but nothing deleted (e.g. Files-collection
+          // URI): go through the system consent request instead of
+          // failing outright.
+          pendingDelete = item
+          val sender = MediaStore.createDeleteRequest(
+            context.contentResolver, listOf(item.uri),
+          ).intentSender
+          deleteLauncher.launch(IntentSenderRequest.Builder(sender).build())
         } else {
           toast("Delete failed: file is still in storage")
           refreshKey++
