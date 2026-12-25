@@ -148,8 +148,13 @@ private const val YTDLP_UPDATE_INTERVAL_MS = 7L * 24 * 60 * 60 * 1000
 // Dec 2026 that is tv_samsung/visionos logged-out). Hardcoding
 // android,ios broke: those clients now need PO tokens / hit SABR and
 // burned the whole budget retrying. player_skip=webpage drops one
-// slow webpage fetch. Fallback: android client, single muxed format
-// (one URL, no separate audio) if the default set returns nothing.
+// slow webpage fetch. Fallback: android_vr client (no PO token
+// needed, unlike android/ios), single muxed format if the default
+// set returns nothing. Approach follows how Seal/YTDLnis keep yt-dlp
+// updated on launch, NewPipe's VISIONOS-client + URL-cache-until-
+// expiry playback, and mpv's own ytdl_hook (bestvideo*+bestaudio/best
+// with headers passed through). AVC preferred: the Galaxy A7 decodes
+// it in hardware, VP9/AV1 would stutter.
 private data class ResolveAttempt(
   val extractorArgs: String?,
   val format: String,
@@ -160,12 +165,12 @@ private data class ResolveAttempt(
 private val RESOLVE_ATTEMPTS = listOf(
   ResolveAttempt(
     "youtube:player_skip=webpage",
-    "bv*[height<=1080]+ba/b[height<=1080][vcodec!=none][acodec!=none]/b",
+    "bv*[height<=1080][vcodec^=avc]+ba/bv*[height<=1080]+ba/b[height<=1080][vcodec!=none][acodec!=none]/b",
     "Resolving with yt-dlp…",
     25_000,
   ),
   ResolveAttempt(
-    "youtube:player_client=android",
+    "youtube:player_client=android_vr",
     "b[height<=720][vcodec!=none][acodec!=none]/b",
     "Retrying with another format…",
     15_000,
@@ -455,7 +460,7 @@ internal class YtDlpResolver {
         .addOption("--socket-timeout", "10")
         .addOption("--retries", "1")
         .addOption("--extractor-retries", "0")
-        apply {
+        .apply {
           attempt.extractorArgs?.let { addOption("--extractor-args", it) }
         }
         .addOption("-f", attempt.format)
