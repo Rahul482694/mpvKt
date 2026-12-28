@@ -102,7 +102,7 @@ data class FilePickerScreen(val uri: String) : Screen {
                   val subFileNameWithoutExt = subFileName.substringBeforeLast('.')
                   val subFileExt = subFileName.substringAfterLast('.').lowercase()
                   // Matching rule: File names have the same prefix and the extension is a subtitle format
-                  subFileNameWithoutExt.startsWith(videoNameWithoutExt) && subFileExt in subtitleExtensions
+                  isSubtitleFor(videoNameWithoutExt, subFileNameWithoutExt) && subFileExt in subtitleExtensions
                 }
               }.map { it.getFullPath() }
 
@@ -127,7 +127,7 @@ data class FilePickerScreen(val uri: String) : Screen {
     val fileManager = App.graph.fileManager
     val fileList = fileManager.listFiles(directory).filterNot {
       (
-        !Utils.MEDIA_EXTENSIONS.contains(fileManager.getName(it).substringAfterLast('.')) &&
+        !Utils.MEDIA_EXTENSIONS.contains(fileManager.getName(it).substringAfterLast('.').lowercase()) &&
           fileManager.isFile(it)
         ) || fileManager.getName(it).startsWith('.')
     }.sortedWith(FilesComparator(fileManager))
@@ -195,7 +195,7 @@ data class FilePickerScreen(val uri: String) : Screen {
       verticalAlignment = Alignment.CenterVertically,
     ) {
       Icon(
-        imageVector = fileIcon(isDirectory = isDirectory, fileExtension = name.substringAfterLast('.')),
+        imageVector = fileIcon(isDirectory = isDirectory, fileExtension = name.substringAfterLast('.').lowercase()),
         contentDescription = null,
       )
       Column {
@@ -276,3 +276,7 @@ data class FilePickerScreen(val uri: String) : Screen {
     )
   }
 }
+
+/** "Ep1" takes "Ep1.srt" and "Ep1.en.srt", but not "Ep10.srt". */
+private fun isSubtitleFor(video: String, subtitle: String): Boolean =
+  subtitle == video || (subtitle.startsWith(video) && !subtitle[video.length].isLetterOrDigit())

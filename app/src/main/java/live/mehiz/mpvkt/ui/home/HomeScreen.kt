@@ -90,7 +90,7 @@ object HomeScreen : Screen {
     // Open a network link: save it, resolve page links with yt-dlp, resume
     // where he left off. Direct media links play without yt-dlp.
     fun openNetworkLink(rawUrl: String) {
-      val url = rawUrl.trim()
+      val url = firstLink(rawUrl) ?: rawUrl.trim()
       if (url.isEmpty() || resolving) return
       resolving = true
       resolveError = null
@@ -106,14 +106,14 @@ object HomeScreen : Screen {
         try {
           val resumeSeconds = NetworkHistory.get(context, url)?.positionSeconds ?: 0
           NetworkHistory.recordOpened(context, url, null)
-          val resolved = if (isDirectMediaUrl(url)) {
+          val resolved = if (!needsYtDlp(url)) {
             ResolvedStream(url, null, emptyMap())
           } else {
             resolver.resolve(context, url) { resolveStatus = it }
           }
           NetworkHistory.recordOpened(context, url, resolved.title)
           showUrlDialog = false
-          playNetworkStream(context, url, resolved, resumeSeconds)
+          context.startActivity(playerIntent(context, url, resolved, resumeSeconds))
         } catch (e: CancellationException) {
           // User cancelled: process already destroyed, dialog stays open.
           resolveError = null
@@ -236,7 +236,7 @@ object HomeScreen : Screen {
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
               ) {
                 CircularProgressIndicator(modifier = Modifier.size(20.dp))
-                Text("$resolveStatus ${resolveElapsed}s / ${YTDLP_RESOLVE_TIMEOUT_MS / 1000}s")
+                Text("$resolveStatus ${resolveElapsed}s")
               }
             }
             if (savedLinks.isNotEmpty()) {
@@ -352,40 +352,8 @@ object HomeScreen : Screen {
     context.startActivity(i)
   }
 
-  /**
-   * Play a resolved stream while remembering the original page link, so
-   * playback state (resume position, watched) is keyed by that link and
-   * reopening it re-resolves a fresh stream URL.
-   */
-  private fun playNetworkStream(
-    context: Context,
-    originalUrl: String,
-    resolved: ResolvedStream,
-    resumeSeconds: Int,
-  ) {
-    val i = Intent(Intent.ACTION_VIEW, resolved.streamUrl.toUri())
-    i.setClass(context, PlayerActivity::class.java)
-    i.putExtra(EXTRA_ORIGINAL_URL, originalUrl)
-    resolved.title?.let { i.putExtra("title", it) }
-    resolved.audioUrl?.let { i.putExtra(EXTRA_AUDIO_URL, it) }
-    if (resumeSeconds > 0) i.putExtra("position", resumeSeconds * 1000)
-    if (resolved.headers.isNotEmpty()) {
-      // Player expects a flat [name, value, name, value, ...] array.
-      // The player consumes the first pair as User-Agent, so put it first.
-      val ordered = resolved.headers.entries.sortedBy {
-        if (it.key.equals("User-Agent", ignoreCase = true)) 0 else 1
-      }
-      val withUa = if (ordered.firstOrNull()?.key.equals("User-Agent", ignoreCase = true)) {
-        ordered
-      } else {
-        listOf(java.util.AbstractMap.SimpleEntry("User-Agent", "Mozilla/5.0")) + ordered
-      }
-      val flat = withUa.flatMap { listOf(it.key, it.value) }
-      i.putExtra("headers", flat.toTypedArray())
-    }
-    context.startActivity(i)
-  }
-
   const val EXTRA_ORIGINAL_URL = "mpvkt_original_url"
   const val EXTRA_AUDIO_URL = "mpvkt_audio_url"
+  const val EXTRA_YTDLP_TRIED = "mpvkt_ytdlp_tried"
+  const val EXTRA_CAPTION_URLS = "mpvkt_caption_urls"
 }

@@ -23,6 +23,7 @@ import android.support.v4.media.session.MediaSessionCompat
 import android.support.v4.media.session.PlaybackStateCompat
 import android.util.Log
 import android.view.Surface
+import android.widget.Toast
 import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
 import androidx.core.content.ContextCompat
@@ -53,6 +54,8 @@ import live.mehiz.mpvkt.database.entities.CustomButtonEntity
 import live.mehiz.mpvkt.database.entities.PlaybackStateEntity
 import live.mehiz.mpvkt.ui.home.HomeScreen
 import live.mehiz.mpvkt.ui.home.NetworkHistory
+import live.mehiz.mpvkt.ui.home.forgetStream
+import live.mehiz.mpvkt.ui.home.isDirectMediaUrl
 import live.mehiz.mpvkt.ui.player.controls.components.panels.toColorHexString
 import live.mehiz.mpvkt.ui.player.manager.PlayerManager
 import java.io.File
@@ -61,6 +64,7 @@ import java.io.File
 class MediaPlaybackService : MediaBrowserServiceCompat() {
   companion object {
     private const val NOTIFICATION_ID = 69420
+    private const val NOT_STARTED = -1
     private const val NOTIFICATION_CHANNEL_ID = "mpvkt_playback_channel"
 
     const val ACTION_PLAY = "live.mehiz.mpvkt.action.PLAY"
@@ -100,9 +104,18 @@ class MediaPlaybackService : MediaBrowserServiceCompat() {
   /** Emits when playback was stopped from outside the activity (notification, media session). */
   val closeRequests = _closeRequests.asSharedFlow()
 
+  private val _pageLinks = MutableSharedFlow<String>(extraBufferCapacity = 1)
+
+  /** Links mpv could not open directly, for the activity to try with yt-dlp. */
+  val pageLinks = _pageLinks.asSharedFlow()
+
   var fileName = ""
-  private var originalUrl: String? = null
     private set
+  private var originalUrl: String? = null
+  private var fileLoaded = false
+  private var fileStarting = false
+  private var defaultUserAgent = ""
+  private var defaultHeaders = ""
   private var playIntent: Intent? = null
   private var pendingFile: String? = null
   private var hasSurface = false
@@ -110,6 +123,9 @@ class MediaPlaybackService : MediaBrowserServiceCompat() {
   private var voInUse = "gpu"
   private var isForeground = false
   private var isStopping = false
+
+  /** False after Android restarted the service and nothing was loaded again. */
+  val hasMedia: Boolean get() = playIntent != null
 
   private var paused: Boolean
     get() = mpv.prop["pause"] ?: true
@@ -167,7 +183,21 @@ class MediaPlaybackService : MediaBrowserServiceCompat() {
       .onEach { updatePlaybackState() }
       .launchIn(scope)
     mpv.eventFlow
-      .onEach { (eventId, _) -> if (eventId == MPV.mpvEvent.MPV_EVENT_FILE_LOADED) onFileLoaded() }
+      .onEach { (eventId, _) ->
+        when (eventId) {
+          MPV.mpvEvent.MPV_EVENT_START_FILE -> fileStarting = true
+          MPV.mpvEvent.MPV_EVENT_FILE_LOADED -> {
+            fileStarting = false
+            onFileLoaded()
+          }
+          // ended without ever loading: it could not be played
+          MPV.mpvEvent.MPV_EVENT_END_FILE -> if (fileStarting) {
+            fileStarting = false
+            onLoadFailed()
+          }
+          else -> Unit
+        }
+      }
       .launchIn(scope)
   }
 
@@ -213,9 +243,13 @@ class MediaPlaybackService : MediaBrowserServiceCompat() {
   fun play(intent: Intent) {
     val path = getPlayableUri(intent) ?: return
     if (fileName.isNotBlank()) saveState()
+    fileLoaded = false
     playIntent = intent
     playerManager.thumbnailer.sourceUri = intent.data ?: intent.getParcelableExtra(Intent.EXTRA_STREAM)
+    // headers and the separate audio track must be in place before mpv opens the stream
+    applyStreamOptions(intent)
     if (hasSurface) mpv.command("loadfile", path) else pendingFile = path
+    paused = false
     requestAudioFocus()
     mediaSession.isActive = true
   }
@@ -290,13 +324,16 @@ class MediaPlaybackService : MediaBrowserServiceCompat() {
     val configDir = filesDir.path
     mpv.setConfigDir(configDir)
     mpv.setCacheDir(cacheDir.path)
-    File(configDir, "mpv.conf").takeIf { it.exists() }?.let { mpv.command("load-config-file", it.path) }
     File(configDir, "input.conf").takeIf { it.exists() }?.let { mpv.command("load-input-conf", it.path) }
     initOptions()
     postInitOptions()
     // could mess up VO init before a surface is attached
     mpv.setOptionString("force-window", "no")
     audioPreferences.audioChannels.get().let { mpv.setPropertyString(it.property, it.value) }
+    // loaded last so mpv.conf overrides the app's settings
+    File(configDir, "mpv.conf").takeIf { it.exists() }?.let { mpv.command("load-config-file", it.path) }
+    defaultUserAgent = mpv.getPropertyString("user-agent") ?: ""
+    defaultHeaders = mpv.getPropertyString("http-header-fields") ?: ""
     playerManager = PlayerManager(mpv, this, App.graph, scope)
   }
 
@@ -502,15 +539,55 @@ class MediaPlaybackService : MediaBrowserServiceCompat() {
     return uri?.lastPathSegment?.substringAfterLast("/") ?: uri?.path ?: ""
   }
 
+  private fun applyStreamOptions(intent: Intent) {
+    mpv.setPropertyString("user-agent", defaultUserAgent)
+    mpv.setPropertyString("http-header-fields", defaultHeaders)
+    mpv.command("change-list", "audio-files", "clr", "")
+    mpv.setPropertyString("force-media-title", intent.getStringExtra("title") ?: "")
+
+    intent.getStringExtra(HomeScreen.EXTRA_AUDIO_URL)?.let {
+      mpv.command("change-list", "audio-files", "append", it)
+    }
+    intent.getStringArrayExtra("headers")?.toList()?.chunked(2)?.filter { it.size == 2 }?.forEach { (name, value) ->
+      if (name.equals("User-Agent", ignoreCase = true)) {
+        mpv.setPropertyString("user-agent", value)
+      } else {
+        mpv.command("change-list", "http-header-fields", "append", "$name: $value")
+      }
+    }
+  }
+
+  private fun onLoadFailed() {
+    val intent = playIntent ?: return
+    val original = intent.getStringExtra(HomeScreen.EXTRA_ORIGINAL_URL)
+    // a cached stream address may have expired, resolve it again next time
+    original?.let { forgetStream(this, it) }
+
+    // a link played as it is may really be a web page: try yt-dlp once
+    val link = original ?: intent.dataString
+    if (link != null && link.startsWith("http") && link == (intent.dataString ?: link) &&
+      !intent.getBooleanExtra(HomeScreen.EXTRA_YTDLP_TRIED, false) &&
+      !isDirectMediaUrl(link) && _pageLinks.subscriptionCount.value > 0
+    ) {
+      _pageLinks.tryEmit(link)
+      return
+    }
+    Toast.makeText(this, R.string.player_load_failed, Toast.LENGTH_LONG).show()
+  }
+
   private fun onFileLoaded() {
     val intent = playIntent ?: return
+    fileLoaded = true
     fileName = getFileName(intent)
     originalUrl = intent.getStringExtra(HomeScreen.EXTRA_ORIGINAL_URL)
     setIntentExtras(intent.extras)
     val title = mpv.getPropertyString("media-title")
-    val displayTitle = intent.getStringExtra("title") ?: fileName
-    if (title.isNullOrBlank() || title.isDigitsOnly()) {
-      mpv.setPropertyString("media-title", displayTitle)
+    if (intent.getStringExtra("title") == null && (title.isNullOrBlank() || title.isDigitsOnly())) {
+      mpv.setPropertyString("force-media-title", fileName)
+    }
+    intent.getStringArrayExtra(HomeScreen.EXTRA_CAPTION_URLS)?.let { captions ->
+      // downloaded off the main thread; "auto" adds them without switching them on
+      ioScope.launch { captions.forEach { mpv.command("sub-add", it, "auto") } }
     }
     val name = fileName
     ioScope.launch { loadVideoPlaybackState(name) }
@@ -519,11 +596,6 @@ class MediaPlaybackService : MediaBrowserServiceCompat() {
   private fun setIntentExtras(extras: android.os.Bundle?) {
     if (extras == null) return
 
-    extras.getString("title")?.let { mpv.setPropertyString("force-media-title", it) }
-    extras.getString(HomeScreen.EXTRA_AUDIO_URL)?.let {
-      // Separate yt-dlp audio stream (bv+ba without ffmpeg merge).
-      mpv.command("audio-add", it, "select")
-    }
     mpv.setPropertyInt("time-pos", extras.getInt("position", 0) / 1000)
 
     if (extras.containsKey("subs")) {
@@ -537,23 +609,23 @@ class MediaPlaybackService : MediaBrowserServiceCompat() {
         mpv.command("sub-add", subfile, flag)
       }
     }
-
-    extras.getStringArray("headers")?.let { headers ->
-      if (headers[0].startsWith("User-Agent", true)) mpv.setPropertyString("user-agent", headers[1])
-      val headersString = headers.asSequence().drop(2).chunked(2).associate { it[0] to it[1] }
-        .map { "${it.key}: ${it.value.replace(",", "\\,")}" }.joinToString(",")
-      mpv.setPropertyString("http-header-fields", headersString)
-    }
   }
 
   fun saveState() {
     val name = fileName
-    if (name.isBlank() || !mpv.isInitialized) return
+    // a file that never loaded must not overwrite the saved position
+    if (name.isBlank() || !fileLoaded || !mpv.isInitialized) return
+    val url = originalUrl
     val pos = mpv.prop["time-pos"] ?: 0
     val duration = mpv.prop["duration"] ?: 0
     val snapshot = PlaybackStateEntity(
       mediaTitle = name,
-      lastPosition = if (pos < duration - 1) pos else 0,
+      // 0 means finished, -1 means not started
+      lastPosition = when {
+        pos <= 0 -> NOT_STARTED
+        pos < duration - 1 -> pos
+        else -> 0
+      },
       playbackSpeed = mpv.prop["speed"] ?: 1.0,
       sid = mpv.prop["sid"] ?: 0,
       subDelay = delayMs("sub-delay"),
@@ -566,13 +638,15 @@ class MediaPlaybackService : MediaBrowserServiceCompat() {
     ioScope.launch {
       val keepOld = !playerPreferences.savePositionOnQuit.get()
       val state = if (keepOld) {
-        snapshot.copy(lastPosition = playbackStateRepository.getVideoDataByTitle(name)?.lastPosition ?: 0)
+        snapshot.copy(
+          lastPosition = playbackStateRepository.getVideoDataByTitle(name)?.lastPosition ?: NOT_STARTED,
+        )
       } else {
         snapshot
       }
       Log.d(TAG, "Saving playback state")
       playbackStateRepository.upsert(state)
-      originalUrl?.let { url ->
+      if (url != null && pos > 0) {
         NetworkHistory.updateProgress(this@MediaPlaybackService, url, pos, duration)
       }
     }
@@ -590,16 +664,17 @@ class MediaPlaybackService : MediaBrowserServiceCompat() {
     val secondarySubDelay = getDelay(subtitlesPreferences.defaultSecondarySubDelay.get(), state?.secondarySubDelay)
     val audioDelay = getDelay(audioPreferences.defaultAudioDelay.get(), state?.audioDelay)
     state?.let {
-      mpv.prop("sid", it.sid)
-      mpv.prop("secondary-sid", it.secondarySid)
-      mpv.prop("aid", it.aid)
+      // -1: no track choice was saved. Audio is never restored to "off".
+      if (it.sid >= 0) mpv.prop("sid", it.sid)
+      if (it.secondarySid >= 0) mpv.prop("secondary-sid", it.secondarySid)
+      if (it.aid > 0) mpv.prop("aid", it.aid)
       mpv.prop("sub-delay", subDelay)
       mpv.prop("secondary-sub-delay", secondarySubDelay)
       mpv.prop("speed", it.playbackSpeed)
       mpv.prop("audio-delay", audioDelay)
     }
     if (playerPreferences.savePositionOnQuit.get()) {
-      state?.lastPosition?.let { if (it != 0) mpv.prop("time-pos", it) }
+      state?.lastPosition?.let { if (it > 0) mpv.prop("time-pos", it) }
     }
     mpv.prop("sub-speed", state?.subSpeed ?: subtitlesPreferences.defaultSubSpeed.get().toDouble())
   }

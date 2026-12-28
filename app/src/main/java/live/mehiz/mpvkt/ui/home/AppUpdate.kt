@@ -137,6 +137,7 @@ private suspend fun downloadApk(
   conn.readTimeout = 30_000
   conn.instanceFollowRedirects = true
   conn.setRequestProperty("User-Agent", "mpvKt/${BuildConfig.VERSION_NAME}")
+  if (conn.responseCode != HttpURLConnection.HTTP_OK) error("server returned ${conn.responseCode}")
   val total = conn.contentLengthLong
   conn.inputStream.use { input ->
     file.outputStream().use { output ->

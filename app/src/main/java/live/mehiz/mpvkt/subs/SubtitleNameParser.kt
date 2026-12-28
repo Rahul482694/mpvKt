@@ -11,14 +11,19 @@ object SubtitleNameParser {
       "brrip|bdrip|webrip|web-dl|webdl|web|hdrip|dvdrip|hdtv|aac|ac3|eac3|dts|atmos|10bit|hdr|" +
       "remux|proper|repack|extended|unrated|yify|yts|rarbg)\\b.*$",
   )
+  private val EXTENSIONS = setOf("mkv", "mp4", "m4v", "webm", "avi", "mov", "ts", "m2ts", "flv", "wmv", "3gp", "mpg", "mpeg")
   private val SERIES = Regex("""[Ss](\d{1,2})[ ._-]?[Ee](\d{1,3})""")
   private val CROSS = Regex("""(\d{1,2})x(\d{2,3})""")
 
   /** "Movie.Name.2019.1080p.BluRay.x264.mkv" becomes "Movie Name 2019". */
   fun searchQueryFrom(fileName: String): String {
-    val base = baseName(fileName).substringBeforeLast('.', baseName(fileName))
+    val full = baseName(fileName)
+    // only cut a real file extension, so "Dr. Strange" stays whole
+    val base = if (full.substringAfterLast('.', "").lowercase() in EXTENSIONS) full.substringBeforeLast('.') else full
     var cleaned = base.replace(Regex("""\[[^\]]*]"""), " ").replace('_', ' ')
     cleaned = NOISE.replace(cleaned, " ")
+    // season and episode are searched separately, see seasonEpisode
+    cleaned = SERIES.replace(cleaned, " ")
     cleaned = cleaned
       .replace('.', ' ')
       .replace(Regex("""[()\-]"""), " ")

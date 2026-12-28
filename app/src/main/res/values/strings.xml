@@ -328,6 +328,7 @@
     <string name="pref_subtitles_wyzie_summary">Wyzie Subs key, used by the player to download subtitles</string>
     <string name="home_recent_links">Recent links</string>
     <string name="home_resolving_ytdlp">Resolving with yt-dlp…</string>
+    <string name="player_load_failed">Couldn\'t play this video. Try opening it again.</string>
     <string name="home_resolve_failed">Could not resolve this link with yt-dlp.</string>
     <string name="home_delete_link">Delete saved link</string>
     <string name="home_resume_at">Resume at %1$s</string>

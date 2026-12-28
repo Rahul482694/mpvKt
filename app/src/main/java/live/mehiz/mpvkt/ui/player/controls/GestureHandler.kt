@@ -170,6 +170,11 @@ fun GestureHandler(
             viewModel.hideSeekBar()
             if (!wasPlayerAlreadyPause) viewModel.unpause()
           },
+          onDragCancel = {
+            viewModel.gestureSeekAmount.update { null }
+            viewModel.hideSeekBar()
+            if (!wasPlayerAlreadyPause) viewModel.unpause()
+          },
         ) { change, dragAmount ->
           if (position <= 0f && dragAmount < 0) return@detectHorizontalDragGestures
           if (position >= duration && dragAmount > 0) return@detectHorizontalDragGestures

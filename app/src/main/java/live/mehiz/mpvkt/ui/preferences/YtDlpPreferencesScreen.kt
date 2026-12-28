@@ -1,6 +1,15 @@
 package live.mehiz.mpvkt.ui.preferences
 
 import android.content.Context
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.TextButton
+import live.mehiz.mpvkt.ui.home.YTDLP_MAX_HEIGHT
+import live.mehiz.mpvkt.ui.home.clearStreamCache
+import live.mehiz.mpvkt.ui.home.cookiesFile
+import live.mehiz.mpvkt.ui.home.maxHeight
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -66,6 +75,24 @@ object YtDlpPreferencesScreen : Screen {
     var updating by remember { mutableStateOf(false) }
     var result by remember { mutableStateOf<String?>(null) }
 
+    var height by remember { mutableStateOf(maxHeight(context)) }
+    var hasCookies by remember { mutableStateOf(cookiesFile(context).exists()) }
+    val cookiePicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+      if (uri == null) return@rememberLauncherForActivityResult
+      scope.launch {
+        result = withContext(Dispatchers.IO) {
+          runCatching {
+            val text = context.contentResolver.openInputStream(uri)!!.bufferedReader().use { it.readText() }
+            require(text.lines().any { it.split('\t').size == 7 }) { "Not a cookies.txt (Netscape format) file" }
+            cookiesFile(context).writeText(text)
+            clearStreamCache(context)
+            "Cookies added"
+          }.getOrElse { "Could not add cookies: ${it.message}" }
+        }
+        hasCookies = cookiesFile(context).exists()
+      }
+    }
+
     LaunchedEffect(Unit) {
       version = withContext(Dispatchers.IO) { ytDlpVersion(context) }
     }
@@ -94,6 +121,42 @@ object YtDlpPreferencesScreen : Screen {
           "Current version: ${version ?: "checking…"}",
           style = MaterialTheme.typography.bodyLarge,
         )
+        Text("Video quality", style = MaterialTheme.typography.titleSmall)
+        Row(
+          modifier = Modifier.horizontalScroll(rememberScrollState()),
+          horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+          listOf(360, 480, 720, 1080, 2160).forEach { value ->
+            FilterChip(
+              selected = height == value,
+              onClick = {
+                height = value
+                prefs.edit().putInt(YTDLP_MAX_HEIGHT, value).apply()
+              },
+              label = { Text("${value}p") },
+            )
+          }
+        }
+        Text("Cookies (Instagram, X, age-restricted videos)", style = MaterialTheme.typography.titleSmall)
+        Text(
+          "Pick a cookies.txt exported from a browser where you are logged in. " +
+            "It stays on this phone. Anyone with the file can use your account, so delete the copy you picked.",
+          style = MaterialTheme.typography.bodySmall,
+        )
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+          Button(onClick = { cookiePicker.launch(arrayOf("*/*")) }) {
+            Text(if (hasCookies) "Replace cookies" else "Add cookies")
+          }
+          if (hasCookies) {
+            TextButton(
+              onClick = {
+                cookiesFile(context).delete()
+                clearStreamCache(context)
+                hasCookies = false
+              },
+            ) { Text("Remove") }
+          }
+        }
         Text("Update channel", style = MaterialTheme.typography.titleSmall)
         listOf(
           "NIGHTLY" to "Nightly (newest fixes, recommended for YouTube)",

@@ -241,7 +241,7 @@ object AdvancedPreferencesScreen : Screen {
               stringResource(R.string.pref_advanced_clear_playback_history_confirm_title),
               stringResource(R.string.pref_advanced_clear_playback_history_confirm_subtitle),
               onConfirm = {
-                scope.launch(Dispatchers.IO) { mpvKtDatabase.videoDataDao() }
+                scope.launch(Dispatchers.IO) { mpvKtDatabase.videoDataDao().clearAllPlaybackStates() }
                 isConfirmDialogShown = false
                 Toast.makeText(
                   context,

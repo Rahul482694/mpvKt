@@ -5,7 +5,7 @@ import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 
 @Serializable
-data class ChapterNode(val time: Float, val title: String) {
+data class ChapterNode(val time: Float, val title: String = "") {
   fun toSegment(): Segment = Segment(title, time)
 }
 

@@ -64,7 +64,7 @@ fun SeekbarWithTimers(
       readAheadValue = readAheadValue,
       segments = chapters
         .filter { it.start in 0f..duration }
-        .let { (if (it.isNotEmpty() && it[0].start != 0f) persistentListOf(Segment("", 0f)) + it else it) + it },
+        .let { if (it.isNotEmpty() && it[0].start != 0f) listOf(Segment("", 0f)) + it else it },
       modifier = Modifier.weight(1f),
       colors = SeekerDefaults.seekerColors(
         progressColor = MaterialTheme.colorScheme.primary,

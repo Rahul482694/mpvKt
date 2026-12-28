@@ -8,6 +8,7 @@ import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.launchIn
 import kotlinx.coroutines.flow.onEach
 import live.mehiz.mpvkt.preferences.PlayerPreferences
+import kotlin.math.roundToInt
 
 /**
  * mpvkt.lua talks to the app by writing user-data properties. Listens for as long as mpv lives,
@@ -63,7 +64,8 @@ class LuaManager(
 
   private fun parseSeek(data: String): Pair<Int, String?> {
     val parts = data.split("|", limit = 2)
-    return parts[0].toInt() to parts.getOrNull(1)
+    // Lua may send decimals such as "10.5"
+    return (parts[0].toDoubleOrNull()?.roundToInt() ?: 0) to parts.getOrNull(1)
   }
 
   private companion object {

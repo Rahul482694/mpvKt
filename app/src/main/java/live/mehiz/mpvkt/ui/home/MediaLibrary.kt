@@ -200,8 +200,8 @@ internal fun MediaLibrary(modifier: Modifier = Modifier) {
           repo.upsert(
             old?.copy(lastPosition = seconds) ?: PlaybackStateEntity(
               mediaTitle = item.name, lastPosition = seconds, playbackSpeed = 1.0,
-              sid = 0, subDelay = 0, subSpeed = 1.0, secondarySid = 0,
-              secondarySubDelay = 0, aid = 0, audioDelay = 0,
+              sid = -1, subDelay = 0, subSpeed = 1.0, secondarySid = -1,
+              secondarySubDelay = 0, aid = -1, audioDelay = 0,
             ),
           )
         }

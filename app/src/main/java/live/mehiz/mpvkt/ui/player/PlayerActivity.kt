@@ -1,6 +1,26 @@
 package live.mehiz.mpvkt.ui.player
 
 import android.annotation.SuppressLint
+import android.net.Uri
+import android.widget.Toast
+import androidx.compose.foundation.layout.Column
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Text
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.graphics.Color
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
+import live.mehiz.mpvkt.R
+import live.mehiz.mpvkt.ui.home.HomeScreen
+import live.mehiz.mpvkt.ui.home.NetworkHistory
+import live.mehiz.mpvkt.ui.home.ResolvedStream
+import live.mehiz.mpvkt.ui.home.YtDlpResolver
+import live.mehiz.mpvkt.ui.home.firstLink
+import live.mehiz.mpvkt.ui.home.needsYtDlp
+import live.mehiz.mpvkt.ui.home.playerIntent
 import android.app.PictureInPictureParams
 import android.content.BroadcastReceiver
 import android.content.ComponentName
@@ -77,9 +97,10 @@ class PlayerActivity : AppCompatActivity() {
       val service = (binder as MediaPlaybackService.MediaPlaybackBinder).service
       this@PlayerActivity.service = service
       player = MPVView(this@PlayerActivity, service)
-      if (loadIntentOnConnect) service.play(intent)
-      loadIntentOnConnect = false
       onPlayerReady(service)
+      // also reload if Android had killed the service while we were away
+      if (loadIntentOnConnect || !service.hasMedia) open(intent)
+      loadIntentOnConnect = false
     }
 
     // only on a service crash; the activity has nothing to show without it
@@ -113,6 +134,15 @@ class PlayerActivity : AppCompatActivity() {
             viewModel = viewModel,
             onBackPress = ::finish,
           )
+          resolveStatus?.let { status ->
+            Column(
+              modifier = Modifier.align(Alignment.Center),
+              horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+              CircularProgressIndicator()
+              Text(status, color = Color.White)
+            }
+          }
         }
       }
     }
@@ -136,6 +166,10 @@ class PlayerActivity : AppCompatActivity() {
           PlayerViewModel.Event.CycleRotation -> cycleScreenRotations()
         }
       }
+      .launchIn(lifecycleScope)
+
+    service.pageLinks
+      .onEach { resolveAndPlay(it, playDirectOnFailure = false) }
       .launchIn(lifecycleScope)
 
     service.closeRequests
@@ -253,6 +287,7 @@ class PlayerActivity : AppCompatActivity() {
 
   override fun onDestroy() {
     Log.d(TAG, "Exiting")
+    resolver.cancel()
     if (isFinishing) service?.stopPlayback()
     unbindService(serviceConnection)
     service = null
@@ -365,7 +400,75 @@ class PlayerActivity : AppCompatActivity() {
   override fun onNewIntent(intent: Intent) {
     super.onNewIntent(intent)
     setIntent(intent)
-    service?.play(intent)
+    if (service == null) loadIntentOnConnect = true else open(intent)
+  }
+
+  private var resolveJob: Job? = null
+  private var resolveStatus by mutableStateOf<String?>(null)
+  private val resolver = YtDlpResolver()
+
+  /** The page link in a share or "open with" intent that yt-dlp has to resolve first. */
+  private fun pageLink(intent: Intent): String? {
+    if (intent.hasExtra(HomeScreen.EXTRA_ORIGINAL_URL) || intent.hasExtra(Intent.EXTRA_STREAM)) return null
+    val type = intent.type.orEmpty()
+    if (type.startsWith("video/") || type.startsWith("audio/")) return null
+    val link = when (intent.action) {
+      Intent.ACTION_SEND -> firstLink(intent.getStringExtra(Intent.EXTRA_TEXT))
+      Intent.ACTION_VIEW -> intent.dataString?.takeIf { it.startsWith("http://") || it.startsWith("https://") }
+      else -> null
+    }
+    return link?.takeIf(::needsYtDlp)
+  }
+
+  private fun open(intent: Intent) {
+    resolveJob?.cancel()
+    resolveStatus = null
+    val link = pageLink(intent)
+    if (link == null) {
+      // shared text that is a direct media link, possibly with words around it
+      val direct = intent.takeIf { it.action == Intent.ACTION_SEND && !it.hasExtra(Intent.EXTRA_STREAM) }
+        ?.let { firstLink(it.getStringExtra(Intent.EXTRA_TEXT)) }
+      startPlayback(if (direct == null) intent else Intent(Intent.ACTION_VIEW, Uri.parse(direct)))
+      return
+    }
+    resolveAndPlay(link, playDirectOnFailure = true)
+  }
+
+  private fun resolveAndPlay(link: String, playDirectOnFailure: Boolean) {
+    resolveJob?.cancel()
+    resolveStatus = getString(R.string.home_resolving_ytdlp)
+    resolveJob = lifecycleScope.launch {
+      val resumeSeconds = NetworkHistory.get(this@PlayerActivity, link)?.positionSeconds ?: 0
+      val resolved = try {
+        resolver.resolve(this@PlayerActivity, link) { resolveStatus = it }
+      } catch (e: CancellationException) {
+        throw e
+      } catch (e: Throwable) {
+        Toast.makeText(this@PlayerActivity, e.message, Toast.LENGTH_LONG).show()
+        if (!playDirectOnFailure) {
+          resolveStatus = null
+          return@launch
+        }
+        // let mpv try the link itself
+        ResolvedStream(link, null, emptyMap())
+      }
+      NetworkHistory.recordOpened(this@PlayerActivity, link, resolved.title)
+      resolveStatus = null
+      val playable = playerIntent(this@PlayerActivity, link, resolved, resumeSeconds)
+      playable.putExtra(HomeScreen.EXTRA_YTDLP_TRIED, true)
+      setIntent(playable)
+      startPlayback(playable)
+    }
+  }
+
+  private fun startPlayback(intent: Intent) {
+    val service = service ?: return
+    service.play(intent)
+    if (!lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED) &&
+      !playerPreferences.automaticBackgroundPlayback.get()
+    ) {
+      viewModel.pause()
+    }
   }
 
   @RequiresApi(Build.VERSION_CODES.O)
@@ -452,7 +555,7 @@ class PlayerActivity : AppCompatActivity() {
 
       PlayerOrientation.Landscape -> ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE
 
-      PlayerOrientation.ReverseLandscape -> ActivityInfo.SCREEN_ORIENTATION_REVERSE_PORTRAIT
+      PlayerOrientation.ReverseLandscape -> ActivityInfo.SCREEN_ORIENTATION_REVERSE_LANDSCAPE
 
       PlayerOrientation.SensorLandscape -> ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
     }
@@ -471,9 +574,9 @@ class PlayerActivity : AppCompatActivity() {
         viewModel.displayVolumeSlider()
       }
 
-      KeyEvent.KEYCODE_DPAD_RIGHT -> viewModel.handleLeftDoubleTap()
+      KeyEvent.KEYCODE_DPAD_RIGHT -> viewModel.handleRightDoubleTap()
 
-      KeyEvent.KEYCODE_DPAD_LEFT -> viewModel.handleRightDoubleTap()
+      KeyEvent.KEYCODE_DPAD_LEFT -> viewModel.handleLeftDoubleTap()
 
       KeyEvent.KEYCODE_SPACE -> viewModel.pauseUnpause()
 

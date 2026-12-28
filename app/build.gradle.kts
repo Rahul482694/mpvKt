@@ -30,8 +30,8 @@ android {
     applicationId = "io.github.rahul482694.mpvkt"
     minSdk = 24
     targetSdk = 36
-    versionCode = 8
-    versionName = "1.1.6"
+    versionCode = 9
+    versionName = "1.1.7"
 
     vectorDrawables {
       useSupportLibrary = true
@@ -207,8 +207,10 @@ interface InjectedExecOps {
   @get:Inject val execOps: ExecOperations
 }
 
-fun getCommitCount(): String = runCommand("git", "rev-list", "--count", "HEAD")
-fun getCommitSha(): String = runCommand("git", "rev-parse", "--short", "HEAD")
+// a source ZIP has no .git folder, so fall back instead of failing the build
+fun hasGit() = rootProject.file(".git").exists()
+fun getCommitCount(): String = if (hasGit()) runCommand("git", "rev-list", "--count", "HEAD") else "0"
+fun getCommitSha(): String = if (hasGit()) runCommand("git", "rev-parse", "--short", "HEAD") else "nogit"
 
 fun runCommand(vararg command: String): String {
   val stdOut = ByteArrayOutputStream()

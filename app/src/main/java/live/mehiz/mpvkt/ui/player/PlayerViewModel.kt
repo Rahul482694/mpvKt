@@ -81,8 +81,8 @@ class PlayerViewModel(
           // If the button text is not empty, it has been set buy a lua script in which
           // case we don't want to override it
           if (_primaryButtonTitle.value.isEmpty()) setPrimaryCustomButtonTitle(it)
-          eventChannel.send(Event.SetupCustomButtons(buttons))
         }
+        if (buttons.isNotEmpty()) eventChannel.send(Event.SetupCustomButtons(buttons))
         _customButtons.update { _ -> CustomButtonsUiState.Success(buttons) }
       } catch (e: Exception) {
         Log.e(TAG, e.message ?: "Unable to fetch buttons")
@@ -290,7 +290,7 @@ class PlayerViewModel(
         }
         when (data) {
           "show" -> showButton()
-          "toggle" if _primaryButton.value != null -> showButton()
+          "toggle" if _primaryButton.value == null -> showButton()
           else -> _primaryButton.update { null }
         }
       }
