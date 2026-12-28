@@ -13,6 +13,13 @@ Maintained by Rahul482694. This is a fork of the upstream mpvKt (Apache-2.0); li
 - **In-app updates.** On start (once a day) and from Settings → About → Check for updates, the app checks Rahul482694/mpvKt GitHub releases and offers to download and install the correct APK; Later dismisses that version.
 - **Its own package id**, `io.github.rahul482694.mpvkt`, so it installs next to an F-Droid or Play copy of mpvKt instead of replacing it.
 
+## What's new in 1.1.7
+- Updated player and playback service (MediaPlaybackService, PlayerActivity, gestures, seekbar and player view model).
+- Updated network-stream handling and home screen (direct links, Recent links and resume).
+- Updated yt-dlp settings screen and audio/advanced preferences.
+- Subtitle file-name parsing and in-app update handling refreshed.
+- Version 1.1.7 (versionCode 9). The media library, Wyzie subtitles and yt-dlp features above are unchanged in purpose.
+
 ## Additional features
 - Nicer player UI
 - Better playback history implementation

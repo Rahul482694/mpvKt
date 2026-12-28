@@ -1,1 +1,1 @@
-A media player based on the popular commandline media player mpv.
+mpv player with media library, yt-dlp streams and Wyzie subtitles.

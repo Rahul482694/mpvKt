@@ -19,6 +19,18 @@
     users. We believe in providing a seamless and private media playback experience.
 </p>
 
+<h2>Network features in this fork</h2>
+<p>
+    This fork (Rahul482694/mpvKt) adds optional network features. When you use them, data goes
+    directly from your device to those services, not to the fork maintainer: online subtitle
+    search/download sends the playing file's title (and your Wyzie API key, if you entered one)
+    to sub.wyzie.io and Cinemeta to find subtitles; opening a page link resolves it with the
+    bundled yt-dlp, which contacts that site (for example YouTube) and may download yt-dlp
+    updates; and the in-app update check contacts GitHub to look for a newer release of this
+    fork. Downloaded subtitles are kept in the app-private files/subtitles/ folder and are
+    deleted when the app is uninstalled. Local playback does not need any of these services.
+</p>
+
 <h2>Changes to This Privacy Policy</h2>
 <p>
     While we currently do not collect any data, we reserve the right to change our data collection
@@ -34,7 +46,7 @@
 </p>
 
 <h2>Effective Date</h2>
-<p>This Privacy Policy is effective as of Aug 8th 2024.</p>
+<p>This Privacy Policy is effective as of Aug 8th 2024, updated Dec 28th 2026 for this fork's network features.</p>
 
 <p>
     By using mpvKt, you acknowledge that you have read and understood this Privacy Policy. Thank you

@@ -32,7 +32,11 @@ If applicable, add screenshots to help explain your problem.
 **Additional info (please complete the following information):**
  - Device: [e.g. Google Pixel 6]
  - Android version: [e.g. 13]
- - App Version [e.g. Release v0.1.3, Nightly v0.1.3-r151]
+ - App Version [e.g. v1.1.7, from Settings -> About]
+
+ - Source: [local file / direct link / YouTube or other page link]
+ - yt-dlp version and channel (Settings -> yt-dlp), if the bug is about a link:
+ - Subtitles: [Wyzie download / embedded / external file], if the bug is about subtitles:
 
 **Additional context**
 Add any other context about the problem here.

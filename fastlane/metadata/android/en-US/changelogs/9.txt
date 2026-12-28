@@ -1,0 +1,1 @@
+mpvKt 1.1.7: updated player and playback service, network-stream and home-screen handling, yt-dlp settings, audio/advanced preferences, subtitle name parsing and in-app update handling. Media library grid/list, Wyzie online subtitles (saved in app-private files/subtitles/) and fast yt-dlp link resolving remain.
