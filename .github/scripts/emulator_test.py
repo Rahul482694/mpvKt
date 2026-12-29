@@ -526,6 +526,14 @@ def main():
     test_source("instagram-reel",
                 "https://www.instagram.com/reel/DhgTJxnxE_f/", timeout=210)
     test_source("vimeo", "https://vimeo.com/76979871", timeout=210)
+    test_source("x-twitter", "https://x.com/playstrumpcard/status/1695424220702888009", timeout=210)
+    test_source("tiktok", "https://www.tiktok.com/@capcut/video/7174496839784221953", timeout=210)
+    test_source("facebook-reel", "https://www.facebook.com/reel/2282986745765292/", timeout=210)
+    test_source("reddit", "https://www.reddit.com/r/funny/comments/d8qo81/baby_crocodiles_sound_like_theyre_shooting_laser/", timeout=210)
+    test_source("dailymotion", "https://www.dailymotion.com/video/x7u5cn9", timeout=210)
+    test_source("soundcloud", "https://soundcloud.com/kehlanimusic/lights-on-feat-big-sean", timeout=210)
+    test_source("bilibili", "https://www.bilibili.com/video/BV1wW411w7Nt/", timeout=210)
+    test_source("twitch-vod", "https://www.twitch.tv/riotgames/clip/UgliestYawningWatermelonWOOP-UU344w2Xu3zVswdG", timeout=120)
 
     # Pick a file (top-bar icon) -> system picker -> back.
     if tap_desc("home-media", "Pick a file", wait=3):
