@@ -298,7 +298,7 @@ private fun scheduleYtDlpUpdate(context: Context) {
 }
 
 // Re-opening a recent link is instant while its stream address is still valid.
-private const val RESOLVE_CACHE_KEY = "resolve_cache_v2"
+private const val RESOLVE_CACHE_KEY = "resolve_cache_v3"
 private const val RESOLVE_CACHE_TTL_MS = 4L * 60 * 60 * 1000
 
 private fun cacheKey(height: Int, url: String) = "$height|$url"
@@ -666,9 +666,13 @@ internal class YtDlpResolver {
   }
 
   /**
-   * Every audio language yt-dlp found (YouTube dubs included), best bitrate
-   * per language, original first. Clean labels only: "English (original)",
-   * "Hindi", "Japanese".
+   * Every audio track yt-dlp found, exactly like YouTube's own menu:
+   * original, officially dubbed, auto-dubbed (AI) and descriptive — none
+   * filtered out. Best bitrate per language and kind (an official Hindi dub
+   * and an auto-dubbed Hindi track are separate rows), original first.
+   * Clean labels only: "English (original)", "Hindi", "Hindi (auto-dubbed)".
+   * yt-dlp has no structured auto-dub flag; it shows in format_note, which
+   * carries YouTube's track display name (e.g. "Hindi (auto-dubbed)").
    */
   private fun audioTracks(info: JSONObject, chosen: JSONObject?): List<CaptionTrack> {
     val formats = info.optJSONArray("formats") ?: return emptyList()
@@ -683,9 +687,19 @@ internal class YtDlpResolver {
       format.optString("language").substringBefore('-').lowercase()
     fun isOriginal(format: JSONObject) =
       format.optString("format_note").contains("original", ignoreCase = true)
+    fun kindOf(format: JSONObject): String {
+      val note = format.optString("format_note").lowercase()
+      return when {
+        "original" in note -> "original"
+        "descriptive" in note -> "descriptive"
+        "auto-dubbed" in note || "auto dubbed" in note || "dubbed-auto" in note ->
+          "auto-dubbed"
+        else -> "dubbed"
+      }
+    }
     val byLanguage = audioOnly
       .filter { languageOf(it).isNotEmpty() }
-      .groupBy { languageOf(it) to isOriginal(it) }
+      .groupBy { languageOf(it) to kindOf(it) }
       .values
       .map { group -> group.maxByOrNull { it.optDouble("abr") }!! }
     if (byLanguage.size <= 1) return emptyList()
@@ -693,10 +707,10 @@ internal class YtDlpResolver {
       val language = languageOf(format)
       val name = Locale.forLanguageTag(language).getDisplayLanguage(Locale.ENGLISH)
         .ifEmpty { language }
-      val suffix = when {
-        isOriginal(format) -> " (original)"
-        format.optString("format_note").contains("descriptive", ignoreCase = true) ->
-          " (descriptive)"
+      val suffix = when (kindOf(format)) {
+        "original" -> " (original)"
+        "descriptive" -> " (descriptive)"
+        "auto-dubbed" -> " (auto-dubbed)"
         else -> ""
       }
       CaptionTrack(format.optString("url"), name + suffix, language) to isOriginal(format)
@@ -763,6 +777,7 @@ internal fun playerIntent(
   resolved: ResolvedStream,
   resumeSeconds: Int,
   preferredAudioLanguage: String? = null,
+  preferredAudioTitle: String? = null,
 ): Intent {
   val intent = Intent(Intent.ACTION_VIEW, Uri.parse(resolved.streamUrl))
   intent.setClass(context, PlayerActivity::class.java)
@@ -784,6 +799,11 @@ internal fun playerIntent(
     )
     preferredAudioLanguage?.takeIf { it.isNotBlank() }?.let {
       intent.putExtra(HomeScreen.EXTRA_PREFERRED_AUDIO_LANG, it)
+    }
+    // Title too, so a quality switch restores the exact track (official dub
+    // vs auto-dubbed in the same language), not just the language.
+    preferredAudioTitle?.takeIf { it.isNotBlank() }?.let {
+      intent.putExtra(HomeScreen.EXTRA_PREFERRED_AUDIO_TITLE, it)
     }
   }
   if (resolved.subtitles.isNotEmpty()) {

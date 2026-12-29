@@ -629,8 +629,14 @@ class MediaPlaybackService : MediaBrowserServiceCompat() {
       val titles = intent.getStringArrayExtra(HomeScreen.EXTRA_AUDIO_TITLES)
       val langs = intent.getStringArrayExtra(HomeScreen.EXTRA_AUDIO_LANGS)
       val preferred = intent.getStringExtra(HomeScreen.EXTRA_PREFERRED_AUDIO_LANG)
-      val selectIndex = langs?.indexOfFirst { it == preferred }
-        ?.takeIf { it >= 0 } ?: 0
+      val preferredTitle =
+        intent.getStringExtra(HomeScreen.EXTRA_PREFERRED_AUDIO_TITLE)
+      // Exact track first (official vs auto-dubbed share a language), then
+      // language, then the first track (the original).
+      val selectIndex = titles?.indexOfFirst { it == preferredTitle }
+        ?.takeIf { it >= 0 }
+        ?: langs?.indexOfFirst { it == preferred }?.takeIf { it >= 0 }
+        ?: 0
       // Original (or the language kept across a quality switch) starts
       // playing; dubs are added unselected for the audio sheet. Tapping one
       // switches aid in place, keeping position, quality and subtitles.

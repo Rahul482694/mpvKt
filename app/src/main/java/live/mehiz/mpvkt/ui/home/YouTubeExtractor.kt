@@ -166,13 +166,18 @@ internal object YouTubeExtractor {
   }
 
   /**
-   * Every audio language YouTube offers for the video — original plus dubs —
-   * best bitrate per language, original first (it starts playing). Clean
-   * labels only: "English (original)", "Hindi", "Japanese".
+   * Every audio track YouTube offers for the video, exactly like YouTube's
+   * own menu: original, officially dubbed, auto-dubbed (AI), descriptive and
+   * secondary — none filtered out. Best bitrate per language and kind (an
+   * official Hindi dub and an auto-dubbed Hindi track are separate rows),
+   * original first (it starts playing). Clean labels only:
+   * "English (original)", "Hindi", "Hindi (auto-dubbed)".
    */
   private fun audioTracks(audios: List<AudioStream>): List<CaptionTrack> {
     val byLanguage = audios
-      .groupBy { (it.audioLocale?.language ?: "") to it.audioTrackType }
+      .groupBy {
+        Triple(it.audioLocale?.language ?: "", it.audioTrackType, isAutoDubbed(it))
+      }
       .values
       .map { group -> group.maxByOrNull { it.averageBitrate }!! }
     if (byLanguage.size <= 1) {
@@ -194,12 +199,23 @@ internal object YouTubeExtractor {
       ?.takeIf { it.isNotEmpty() }
       ?: audio.audioTrackName?.substringBefore(" (")?.trim()?.takeIf { it.isNotEmpty() }
       ?: language.ifEmpty { "Audio" }
-    val suffix = when (audio.audioTrackType) {
-      AudioTrackType.ORIGINAL -> " (original)"
-      AudioTrackType.DESCRIPTIVE -> " (descriptive)"
+    // The extractor reports auto-dubbed tracks as plain DUBBED (the same
+    // type as an official dub), so the auto-dubbed marker YouTube shows in
+    // its menu is recovered from the track name / stream address instead.
+    val suffix = when {
+      audio.audioTrackType == AudioTrackType.ORIGINAL -> " (original)"
+      audio.audioTrackType == AudioTrackType.DESCRIPTIVE -> " (descriptive)"
+      isAutoDubbed(audio) -> " (auto-dubbed)"
+      audio.audioTrackType == AudioTrackType.SECONDARY -> " (secondary)"
       else -> ""
     }
     return CaptionTrack(audio.content, name + suffix, language)
+  }
+
+  private fun isAutoDubbed(audio: AudioStream): Boolean {
+    val name = audio.audioTrackName.orEmpty().lowercase()
+    return "auto-dubbed" in name || "auto dubbed" in name ||
+      "dubbed-auto" in name || "dubbed-auto" in audio.content.lowercase()
   }
 
   /** The original language rather than an automatic dub. */

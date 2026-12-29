@@ -664,6 +664,8 @@ private fun PlayerSheetsHost(
           positionSeconds,
           preferredAudioLanguage =
             audioTracks.firstOrNull { it.selected == true }?.lang,
+          preferredAudioTitle =
+            audioTracks.firstOrNull { it.selected == true }?.title,
         )
         if (wasPaused) intent.putExtra(HomeScreen.EXTRA_START_PAUSED, true)
         // singleTask PlayerActivity: onNewIntent reloads in place,

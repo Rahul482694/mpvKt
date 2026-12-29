@@ -387,6 +387,7 @@ object HomeScreen : Screen {
   const val EXTRA_AUDIO_TITLES = "mpvkt_audio_titles"
   const val EXTRA_AUDIO_LANGS = "mpvkt_audio_langs"
   const val EXTRA_PREFERRED_AUDIO_LANG = "mpvkt_preferred_audio_lang"
+  const val EXTRA_PREFERRED_AUDIO_TITLE = "mpvkt_preferred_audio_title"
   const val EXTRA_CAPTION_URLS = "mpvkt_caption_urls"
   const val EXTRA_CAPTION_TITLES = "mpvkt_caption_titles"
   const val EXTRA_CAPTION_LANGS = "mpvkt_caption_langs"
