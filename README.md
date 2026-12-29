@@ -13,6 +13,11 @@ Maintained by Rahul482694. This is a fork of the upstream mpvKt (Apache-2.0); li
 - **In-app updates.** On start (once a day) and from Settings → About → Check for updates, the app checks Rahul482694/mpvKt GitHub releases and offers to download and install the correct APK; Later dismisses that version.
 - **Its own package id**, `io.github.rahul482694.mpvkt`, so it installs next to an F-Droid or Play copy of mpvKt instead of replacing it.
 
+## What's new in 1.1.8
+- YouTube links now resolve with the NewPipe Extractor (the extractor the NewPipe app uses) instead of yt-dlp, so playback starts much sooner; yt-dlp still handles other page links.
+- Updated player controls, sheets, subtitle tracks and playback service.
+- Version 1.1.8 (versionCode 10).
+
 ## What's new in 1.1.7
 - Updated player and playback service (MediaPlaybackService, PlayerActivity, gestures, seekbar and player view model).
 - Updated network-stream handling and home screen (direct links, Recent links and resume).
@@ -43,10 +48,13 @@ Upstream builds are available from the official sources listed below:
 [<img src="https://play.google.com/intl/en_us/badges/static/images/badges/en_badge_web_generic.png" height="80">](https://play.google.com/store/apps/details?id=live.mehiz.mpvkt)
 
 ## Building and releases
-This fork's work lives on the `media-library` branch; `main` is left untouched. Pushing to `media-library` runs the Build and emulator-test workflows. Tagging a version (for example `v1.1.7`) on `media-library` triggers the workflow that builds the signed arm64-v8a and armeabi-v7a APKs and publishes them on the Releases page. Current version: 1.1.7.
+This fork's work lives on the `media-library` branch; `main` is left untouched. Pushing to `media-library` runs the Build and emulator-test workflows. Tagging a version (for example `v1.1.8`) on `media-library` triggers the workflow that builds the signed arm64-v8a and armeabi-v7a APKs and publishes them on the Releases page. Current version: 1.1.8.
 
 ## Acknowledgments
 - [mpv-android](https://github.com/mpv-android) for the base mpv library to use for this project.
 
 <!-- CI: Build and Media library emulator test run on pushes to media-library. -->
 
+## Licence note
+
+From 1.1.8 the app includes NewPipe Extractor (GPL-3.0), so builds that are shared must be distributed under GPL-3.0.

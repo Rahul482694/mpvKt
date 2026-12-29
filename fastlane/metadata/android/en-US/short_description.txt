@@ -1,1 +1,1 @@
-mpv player with media library, yt-dlp streams and Wyzie subtitles.
+mpv player with media library, fast YouTube, yt-dlp and Wyzie subtitles.

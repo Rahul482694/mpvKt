@@ -1,0 +1,1 @@
+mpvKt 1.1.8: YouTube links resolve with the NewPipe Extractor for much faster playback start (yt-dlp still handles other page links); updated player controls, sheets, subtitle tracks and playback service. Media library, Wyzie subtitles and Recent links remain.
