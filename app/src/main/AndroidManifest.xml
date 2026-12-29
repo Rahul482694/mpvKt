@@ -18,13 +18,14 @@
     <!-- Android 10 only: lets Delete remove the real file, not just its MediaStore row. -->
     <uses-permission
         android:name="android.permission.WRITE_EXTERNAL_STORAGE"
-        android:maxSdkVersion="29" />
+        android:maxSdkVersion="29"
+        tools:ignore="ScopedStorage,ProtectedPermissions" />
     <!-- Android 11 only: one-time all-files access so Delete needs no per-file system dialog.
          Android 12+ uses MANAGE_MEDIA above instead. -->
     <uses-permission
         android:name="android.permission.MANAGE_EXTERNAL_STORAGE"
         android:maxSdkVersion="30"
-        tools:ignore="ScopedStorage" />
+        tools:ignore="ScopedStorage,ProtectedPermissions" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />
 
