@@ -16,6 +16,12 @@ Maintained by Rahul482694. This is a fork of the upstream mpvKt (Apache-2.0); li
 - **Delete and rename act on the real file.** Delete removes the actual file from storage (not only its MediaStore row, which on Android 10 could leave the file behind) and only reports the freed size after verifying both the file and the row are gone. There is one confirmation: Android's consent dialog when Android requires it, otherwise the app's own dialog. A one-time broad-access grant (manage-media on Android 12+, all-files on Android 11, from the long-press menu) removes the per-file Android dialog, like VLC; on Android 10 Android's per-file Allow dialog is the single confirmation. Rename renames the real file and keeps the watched/progress state under the new name.
 - **Its own package id**, `io.github.rahul482694.mpvkt`, so it installs next to an F-Droid or Play copy of mpvKt instead of replacing it.
 
+## What's new in 1.1.11
+- Two subtitles at once: tap a subtitle for primary (#1), tap a second for secondary (#2), tap a selected one to remove it (the other is promoted), tap a third to replace the secondary, and Off clears both. Previously the checkboxes implied multiple selection but tapping always replaced the single subtitle; the second subtitle was only reachable by long-press. Long-press still sets the secondary directly. mpv shows at most two subtitles, so two is the limit.
+- Track rows cleaned up on both sheets: names are now just the clean language/title ("English", "Hindi (auto-dubbed)") instead of "Subtitle #1 (en)", and the number (#1/#2 selection for subtitles, track number for audio) sits at the far end of the row instead of floating mid-row.
+- Download subtitles 404 fixed: the app sent the playing file's name as Wyzie's `fileName` filter, which Wyzie answers with 404 "No matching release found" whenever no release name matches the file name — almost always. It now sends it as the `video` scoring parameter instead, normalizes preferred languages from mpv's three-letter codes (eng, hin) to the two-letter codes Wyzie wants (en, hi), and shows Wyzie's own error message instead of a bare "error 404".
+- Version 1.1.11 (versionCode 13).
+
 ## What's new in 1.1.10
 - Delete flow order fixed (found testing 1.1.9 on Android 10): Android's Allow dialog is now the first and only confirmation, with no error toast before it and no extra write-permission dialog; tapping Allow completes the deletion in the same flow, and only then is success reported. Previously the app tried deleting first, could remove the MediaStore row while the file stayed in storage, reported "Not deleted", and only then showed the Allow dialog.
 - Player top-right buttons (chapters, subtitles, audio track, video quality, more) now have proper labels for accessibility and automation; previously they were unlabelled icons.
@@ -68,7 +74,7 @@ Upstream builds are available from the official sources listed below:
 [<img src="https://play.google.com/intl/en_us/badges/static/images/badges/en_badge_web_generic.png" height="80">](https://play.google.com/store/apps/details?id=live.mehiz.mpvkt)
 
 ## Building and releases
-This fork's work lives on the `media-library` branch; `main` is left untouched. Pushing to `media-library` runs the Build and emulator-test workflows. Tagging a version (for example `v1.1.9`) on `media-library` triggers the workflow that builds the signed arm64-v8a and armeabi-v7a APKs and publishes them on the Releases page. Current version: 1.1.10.
+This fork's work lives on the `media-library` branch; `main` is left untouched. Pushing to `media-library` runs the Build and emulator-test workflows. Tagging a version (for example `v1.1.9`) on `media-library` triggers the workflow that builds the signed arm64-v8a and armeabi-v7a APKs and publishes them on the Releases page. Current version: 1.1.11.
 
 ## Acknowledgments
 - [mpv-android](https://github.com/mpv-android) for the base mpv library to use for this project.

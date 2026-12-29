@@ -104,29 +104,35 @@ private fun cleanTrackTitle(raw: String?): String? {
   return if (urlLike || noSpacesBlob || title.length > 80) null else title
 }
 
+/**
+ * Clean row name only: the track's own title ("Hindi (auto-dubbed)",
+ * "English (auto-generated)"), else the language's display name ("English",
+ * "Japanese"), else a plain "Audio"/"Subtitle". The track/selection number
+ * is shown separately at the far end of the row, never inside the name.
+ */
 @Composable
 fun getTrackTitle(track: TrackNode): String {
   val title = cleanTrackTitle(track.title)
-  val hasTitle = title != null
-  val hasLang = !track.lang.isNullOrBlank()
+  val name = title ?: languageDisplayName(track.lang) ?: stringResource(
+    if (track.isAudio) {
+      R.string.player_sheets_track_name_audio
+    } else {
+      R.string.player_sheets_track_name_subtitle
+    },
+  )
+  // Audio keeps codec detail so same-language tracks can be told apart;
+  // subtitle rows stay a clean name only.
+  return if (track.isAudio && title == null) name + trackDetail(track) else name
+}
 
-  return when {
-    // Titled rows stay a clean name only ("Hindi", "English (original)",
-    // "English (auto-generated)"): no language code or codec junk after it.
-    hasTitle ->
-      stringResource(R.string.player_sheets_track_title_wo_lang, track.id, title.orEmpty())
-    !hasTitle && hasLang -> stringResource(
-      if (track.isAudio) {
-        R.string.player_sheets_chapter_title_substitute_audio
-      } else {
-        R.string.player_sheets_chapter_title_substitute_subtitle
-      },
-      track.id,
-    ) + " (${track.lang})"
-    track.isSubtitle -> stringResource(R.string.player_sheets_chapter_title_substitute_subtitle, track.id)
-    track.isAudio -> stringResource(R.string.player_sheets_chapter_title_substitute_audio, track.id)
-    else -> "" // idk what to show tbh
-  } + if (hasTitle || track.isSubtitle) "" else trackDetail(track)
+/** "en"/"eng"/"pt-BR" -> "English"/"Portuguese (Brazil)"; null if unknown. */
+private fun languageDisplayName(lang: String?): String? {
+  val tag = lang?.trim()?.takeIf { it.isNotEmpty() && it != "und" } ?: return null
+  val locale = java.util.Locale.forLanguageTag(tag)
+  val name = locale.getDisplayLanguage(java.util.Locale.ENGLISH)
+  if (name.isBlank() || name.equals(tag, ignoreCase = true)) return null
+  val country = locale.getDisplayCountry(java.util.Locale.ENGLISH)
+  return if (country.isNotBlank() && tag.contains('-')) "$name ($country)" else name
 }
 
 /** Codec / channels / sample rate, so same-language tracks differ. */

@@ -35,15 +35,33 @@ class TracksState(private val mpv: MPV, private val context: Context, json: Json
     mpv.prop("vid", id)
   }
 
-  /** Tap: show this subtitle instead of the current one, or switch it off. */
+  /**
+   * Tap toggles a subtitle in/out. mpv can show two at once (sid +
+   * secondary-sid), so: first tap fills the primary slot, tapping a second
+   * track fills the secondary slot, tapping a selected track removes it
+   * (the secondary is promoted if the primary is removed), and tapping a
+   * third track replaces the secondary. id -1 (the Off row) clears both.
+   */
   fun selectSubtitle(id: Int) {
     val sid = mpv.getPropertyInt("sid")
     val secondarySid = mpv.getPropertyInt("secondary-sid")
-    when (id) {
-      sid -> mpv.prop("sid", false)
-      // mpv ignores a track that the other slot still holds, so free it first
-      secondarySid -> mpv.prop("secondary-sid", false)
-      else -> mpv.prop("sid", id)
+    when {
+      id < 0 -> {
+        mpv.prop("secondary-sid", false)
+        mpv.prop("sid", false)
+      }
+      id == sid -> {
+        if (secondarySid > 0) {
+          // Promote the secondary so one subtitle stays on screen.
+          mpv.prop("secondary-sid", false)
+          mpv.prop("sid", secondarySid)
+        } else {
+          mpv.prop("sid", false)
+        }
+      }
+      id == secondarySid -> mpv.prop("secondary-sid", false)
+      sid <= 0 -> mpv.prop("sid", id)
+      else -> mpv.prop("secondary-sid", id)
     }
   }
 

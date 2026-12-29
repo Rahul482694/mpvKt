@@ -82,11 +82,24 @@ class WyzieClient(private val json: Json) {
         add("episode=$episode")
       }
       languages.replace(" ", "").lowercase().takeIf { it.isNotBlank() }?.let { add("language=" + urlEncode(it)) }
-      fileName?.takeIf { it.isNotBlank() }?.let { add("fileName=" + urlEncode(it)) }
+      // "video" only scores/sorts by release match. The old "fileName"
+      // parameter is a hard filter: Wyzie answers 404 "No matching release
+      // found" whenever no release name matches the playing file's name,
+      // which is almost always.
+      fileName?.takeIf { it.isNotBlank() }?.let { add("video=" + urlEncode(it)) }
       add("key=" + urlEncode(key))
     }
-    val text = fetch("$BASE/search?" + query.joinToString("&")).decodeToString().trim()
-    parseSubs(text)
+    try {
+      parseSubs(fetch("$BASE/search?" + query.joinToString("&")).decodeToString().trim())
+    } catch (e: SubtitleException) {
+      // Wyzie 404s when nothing matches the requested language(s). Retry
+      // once with no language restriction so whatever subtitles exist for
+      // the title still show (each row names its language) instead of a
+      // dead-end error.
+      val noLanguage = query.filterNot { it.startsWith("language=") }
+      if (!e.message.orEmpty().startsWith("No subtitles found") || noLanguage.size == query.size) throw e
+      parseSubs(fetch("$BASE/search?" + noLanguage.joinToString("&")).decodeToString().trim())
+    }
   }
 
   suspend fun download(sub: WyzieSub): ByteArray = withContext(Dispatchers.IO) {
@@ -164,7 +177,10 @@ class WyzieClient(private val json: Json) {
         } else if (code in 200..299) {
           return connection.inputStream.use { it.readBytes() }
         } else {
-          throw SubtitleException(describe(code))
+          val body = runCatching {
+            connection.errorStream?.use { it.readBytes().decodeToString() }
+          }.getOrNull()
+          throw SubtitleException(describe(code, body))
         }
       } catch (e: IOException) {
         throw SubtitleException("Couldn't reach the subtitle server. Check your connection.")
@@ -187,13 +203,26 @@ class WyzieClient(private val json: Json) {
     throw SubtitleException("That subtitle link looks broken.")
   }
 
-  private fun describe(code: Int): String = when (code) {
-    401 -> "Wyzie rejected the key. Check it in Settings."
-    402 -> "Your Wyzie request balance is empty."
-    403 -> "Wyzie refused this key for this request."
-    429 -> "Daily Wyzie limit reached (1,000 requests on a free key). Try again after midnight UTC."
-    in 500..599 -> "The subtitle server is having trouble ($code). Try again in a bit."
-    else -> "Subtitle server error $code."
+  private fun describe(code: Int, body: String?): String {
+    // Wyzie errors are JSON {"code":..,"message":..,"details":..}; surface
+    // its message instead of a bare status number (never the request URL,
+    // which carries the key).
+    val serverMessage = body?.let {
+      runCatching {
+        ((json.parseToJsonElement(it) as? JsonObject)?.get("message") as? JsonPrimitive)
+          ?.contentOrNull
+      }.getOrNull()
+    }?.takeIf { it.isNotBlank() }
+    return when (code) {
+      404 -> "No subtitles found for this title and language on Wyzie."
+      401 -> "Wyzie rejected the key. Check it in Settings."
+      402 -> "Your Wyzie request balance is empty."
+      403 -> serverMessage ?: "Wyzie refused this key for this request."
+      429 -> "Daily Wyzie limit reached (1,000 requests on a free key). Try again after midnight UTC."
+      in 500..599 -> "The subtitle server is having trouble ($code). Try again in a bit."
+      else -> serverMessage?.let { "Subtitle server error $code: $it" }
+        ?: "Subtitle server error $code."
+    }
   }
 
   private fun urlEncode(value: String): String = URLEncoder.encode(value, "UTF-8").replace("+", "%20")

@@ -50,6 +50,7 @@ fun AudioTracksSheet(
     track = {
       AudioTrackRow(
         title = getTrackTitle(it),
+        trackId = it.id,
         isSelected = it.isSelected,
         onClick = { onSelect(it) },
       )
@@ -59,7 +60,7 @@ fun AudioTracksSheet(
 }
 
 @Composable
-fun AudioTrackRow(title: String, isSelected: Boolean, onClick: () -> Unit, modifier: Modifier = Modifier) {
+fun AudioTrackRow(title: String, isSelected: Boolean, onClick: () -> Unit, modifier: Modifier = Modifier, trackId: Int? = null) {
   Row(
     modifier = modifier
       .fillMaxWidth()
@@ -78,6 +79,13 @@ fun AudioTrackRow(title: String, isSelected: Boolean, onClick: () -> Unit, modif
       fontStyle = if (isSelected) FontStyle.Italic else FontStyle.Normal,
       maxLines = 2,
       overflow = TextOverflow.Ellipsis,
+      modifier = Modifier.weight(1f),
+    )
+    // Track number pinned to the far end of the row, like subtitles.
+    if (trackId != null) Text(
+      "#$trackId",
+      fontWeight = if (isSelected) FontWeight.ExtraBold else FontWeight.Normal,
+      fontStyle = if (isSelected) FontStyle.Italic else FontStyle.Normal,
     )
   }
 }

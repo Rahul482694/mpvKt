@@ -69,10 +69,24 @@ class WyzieSubtitles(
   }
 
   private fun languages(): String {
+    // mpv slang values are often ISO 639-2 ("eng,hin"); Wyzie wants
+    // ISO 639-1 / BCP 47 ("en,hi") and rejects the rest.
     val preferred = preferences.preferredLanguages.get()
       .split(',')
-      .map { it.trim() }
+      .map { it.trim().lowercase() }
       .filter { it.isNotBlank() }
+      .map { code ->
+        val base = code.substringBefore('-')
+        val normalized = if (base.length == 3) {
+          runCatching { java.util.Locale.Builder().setLanguage(base).build().language }
+            .getOrDefault(base)
+        } else {
+          base
+        }
+        if (code.contains('-')) normalized + code.substring(base.length) else normalized
+      }
+      .filter { it.length in 2..3 }
+      .distinct()
     return preferred.joinToString(",").ifBlank { "en" }
   }
 

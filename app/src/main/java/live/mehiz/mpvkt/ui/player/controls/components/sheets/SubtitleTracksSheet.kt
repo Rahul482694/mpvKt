@@ -3,7 +3,6 @@ package live.mehiz.mpvkt.ui.player.controls.components.sheets
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
@@ -58,15 +57,13 @@ fun SubtitlesSheet(
           },
         )
         WyzieDownloadRow(onClick = onOpenSubtitleDownload)
-        // Explicit Off: tapping the selected track also switches it off,
-        // but an Off row is clearer. -1 selects nothing in selectSubtitle
-        // handling below via the current track toggle; use id of the
-        // selected track so the existing toggle turns it off.
-        val selectedTrack = tracks.firstOrNull { (it.mainSelection ?: -1) >= 0 }
+        // Explicit Off clears both the primary and secondary subtitle.
+        val anySelected = tracks.any { (it.mainSelection ?: -1) >= 0 }
         SubtitleTrackRow(
           title = "Off",
-          selected = if (selectedTrack == null) 0 else -1,
-          onClick = { selectedTrack?.let { onSelect(it.id) } },
+          selected = if (anySelected) -1 else 0,
+          showBadge = false,
+          onClick = { onSelect(-1) },
           onLongClick = {},
         )
       }
@@ -99,6 +96,7 @@ fun SubtitleTrackRow(
   onClick: () -> Unit,
   onLongClick: () -> Unit,
   modifier: Modifier = Modifier,
+  showBadge: Boolean = true,
 ) {
   Row(
     modifier = modifier
@@ -117,10 +115,11 @@ fun SubtitleTrackRow(
       fontWeight = if (selected > -1) FontWeight.ExtraBold else FontWeight.Normal,
       maxLines = 2,
       overflow = TextOverflow.Ellipsis,
-      modifier = Modifier.weight(1f, fill = false),
+      modifier = Modifier.weight(1f),
     )
-    Spacer(modifier = Modifier.weight(1f))
-    if (selected != -1) {
+    // Selection number pinned to the far end of the row: #1 primary,
+    // #2 secondary.
+    if (showBadge && selected != -1) {
       Text(
         "#${selected + 1}",
         fontStyle = if (selected > -1) FontStyle.Italic else FontStyle.Normal,
