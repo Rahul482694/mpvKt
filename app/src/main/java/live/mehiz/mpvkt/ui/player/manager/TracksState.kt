@@ -42,9 +42,15 @@ class TracksState(private val mpv: MPV, private val context: Context, json: Json
    * (the secondary is promoted if the primary is removed), and tapping a
    * third track replaces the secondary. id -1 (the Off row) clears both.
    */
+  // sid/secondary-sid/aid are string properties in mpv ("no", "auto",
+  // or a number): reading them as Int fails with "unsupported format"
+  // (seen in Rahul's log) and returns null, breaking slot detection.
+  private fun trackId(name: String): Int =
+    mpv.getPropertyString(name)?.toIntOrNull() ?: -1
+
   fun selectSubtitle(id: Int) {
-    val sid = mpv.getPropertyInt("sid")
-    val secondarySid = mpv.getPropertyInt("secondary-sid")
+    val sid = trackId("sid")
+    val secondarySid = trackId("secondary-sid")
     when {
       id < 0 -> {
         mpv.prop("secondary-sid", false)
@@ -67,16 +73,16 @@ class TracksState(private val mpv: MPV, private val context: Context, json: Json
 
   /** Long press: show this subtitle together with the first one. */
   fun selectSecondarySubtitle(id: Int) {
-    if (id == mpv.getPropertyInt("secondary-sid")) {
+    if (id == trackId("secondary-sid")) {
       mpv.prop("secondary-sid", false)
       return
     }
-    if (id == mpv.getPropertyInt("sid")) mpv.prop("sid", false)
+    if (id == trackId("sid")) mpv.prop("sid", false)
     mpv.prop("secondary-sid", id)
   }
 
   fun toggleAudio(id: Int) {
-    if (id == mpv.getPropertyInt("aid")) mpv.prop("aid", false) else mpv.prop("aid", id)
+    if (id == trackId("aid")) mpv.prop("aid", false) else mpv.prop("aid", id)
   }
 
   fun addSubtitle(uri: Uri) {

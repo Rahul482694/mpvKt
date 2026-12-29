@@ -64,6 +64,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -107,6 +108,10 @@ internal data class MediaLibraryItem(
   // rename act on this file and verify it, not only on the MediaStore row.
   val filePath: String? = null,
   val ownerPackage: String? = null,
+  // True only when filePath came from MediaStore DATA (the real path).
+  // A RELATIVE_PATH reconstruction can point at the wrong place, so it
+  // must never decide whether a file is gone.
+  val pathIsReal: Boolean = false,
 )
 
 private enum class HomeLayout { Grid, List }
@@ -161,40 +166,93 @@ internal fun MediaLibrary(modifier: Modifier = Modifier) {
   var renameItem by remember { mutableStateOf<MediaLibraryItem?>(null) }
   var renameText by remember { mutableStateOf("") }
   var pendingRename by remember { mutableStateOf<Pair<MediaLibraryItem, String>?>(null) }
-  // Stable holder (not a delegated var) so the activity-result callback
-  // always reads the item that was pending when consent was launched.
-  val pendingDelete = remember { mutableStateOf<MediaLibraryItem?>(null) }
+  // Pending consent delete, saveable so rotation/process death on the
+  // consent dialog cannot lose it: on Android 10 consent only grants
+  // permission, and with the item lost the granted delete never ran.
+  var pendingUri by rememberSaveable { mutableStateOf<String?>(null) }
+  var pendingName by rememberSaveable { mutableStateOf<String?>(null) }
+  var pendingSize by rememberSaveable { mutableStateOf(0L) }
+  var pendingPath by rememberSaveable { mutableStateOf<String?>(null) }
+  var pendingPathReal by rememberSaveable { mutableStateOf(false) }
+  fun setPendingDelete(item: MediaLibraryItem?) {
+    pendingUri = item?.uri?.toString()
+    pendingName = item?.name
+    pendingSize = item?.size ?: 0L
+    pendingPath = item?.filePath
+    pendingPathReal = item?.pathIsReal ?: false
+  }
+  fun pendingDeleteItem(): MediaLibraryItem? {
+    val uri = pendingUri ?: return null
+    return MediaLibraryItem(
+      uri = Uri.parse(uri), name = pendingName ?: "", size = pendingSize,
+      dateModified = 0, duration = null, isVideo = true,
+      filePath = pendingPath, pathIsReal = pendingPathReal,
+    )
+  }
+  fun deleteLog(stage: String, item: MediaLibraryItem?, detail: String) {
+    android.util.Log.i(
+      "mpvKtDelete",
+      "stage=$stage uri=${item?.uri} collection=${item?.uri?.pathSegments?.getOrNull(1)} " +
+        "name=${item?.name} size=${item?.size} realPath=${item?.pathIsReal} $detail",
+    )
+  }
+  // Files-collection URIs (content://media/external/file/<id>) are not
+  // accepted reliably by createDeleteRequest / the Android 10 consent
+  // flow; the same id in the Video collection is.
+  fun normalizedUri(item: MediaLibraryItem): Uri {
+    val id = item.uri.lastPathSegment?.toLongOrNull() ?: return item.uri
+    return if (item.uri.pathSegments.contains("file")) {
+      ContentUris.withAppendedId(MediaStore.Video.Media.EXTERNAL_CONTENT_URI, id)
+    } else {
+      item.uri
+    }
+  }
 
   // True only when BOTH the MediaStore entry and the real file are gone.
   // An error while checking means "not verified gone", never success:
   // on Android 10 deleting the MediaStore row can leave the file behind.
+  fun realFile(item: MediaLibraryItem): File? =
+    if (item.pathIsReal) item.filePath?.let { File(it) } else null
+
+  fun rowGone(item: MediaLibraryItem): Boolean = try {
+    context.contentResolver.query(
+      normalizedUri(item), arrayOf(MediaStore.MediaColumns._ID), null, null, null,
+    )?.use { !it.moveToFirst() } ?: false
+  } catch (e: Exception) {
+    deleteLog("row-check", item, "exception=${e.javaClass.simpleName}:${e.message}")
+    false
+  }
+
   fun isGone(item: MediaLibraryItem): Boolean {
-    val file = item.filePath?.let { File(it) }
+    // Only a real DATA path can prove the file is gone; a reconstructed
+    // RELATIVE_PATH may not exist even while the real file does.
+    val file = realFile(item)
     if (file != null && file.exists()) return false
-    return try {
-      context.contentResolver.query(
-        item.uri, arrayOf(MediaStore.MediaColumns._ID), null, null, null,
-      )?.use { !it.moveToFirst() } ?: false
-    } catch (_: Exception) {
-      false
-    }
+    return rowGone(item)
   }
 
   fun toast(text: String) {
     android.widget.Toast.makeText(context, text, android.widget.Toast.LENGTH_SHORT).show()
   }
 
-  fun afterDelete(item: MediaLibraryItem) {
+  fun afterDelete(item: MediaLibraryItem, diag: String = "") {
     scope.launch {
-      // MediaStore can lag a moment behind the consent result.
+      // MediaStore can lag behind the consent result, and deleting a
+      // multi-GB file on slow storage takes longer than a fixed 1.5 s.
       val gone = withContext(Dispatchers.IO) {
+        val maxTries = if (item.size > 500_000_000L) 20 else 10
         var tries = 0
-        while (!isGone(item) && tries < 5) {
-          kotlinx.coroutines.delay(300)
+        while (!isGone(item) && tries < maxTries) {
+          kotlinx.coroutines.delay(500)
           tries++
         }
         isGone(item)
       }
+      deleteLog(
+        "verify", item,
+        "gone=$gone rowGone=${withContext(Dispatchers.IO) { rowGone(item) }} " +
+          "fileExists=${realFile(item)?.exists()} $diag",
+      )
       if (gone) {
         withContext(Dispatchers.IO) {
           App.graph.playbackStateRepository.deleteByTitle(item.name)
@@ -204,8 +262,14 @@ internal fun MediaLibrary(modifier: Modifier = Modifier) {
             .forEach { NetworkHistory.remove(context, it.url) }
         }
         toast("Permanently deleted, ${item.size.asHumanReadableByteCountBin()} freed")
+      } else if (withContext(Dispatchers.IO) { rowGone(item) } &&
+        realFile(item)?.exists() == true
+      ) {
+        // Row deleted, real file remains: say so distinctly instead of
+        // a generic failure, and log the stage that left it behind.
+        toast("Library entry deleted but the file is still in storage. $diag")
       } else {
-        toast("Not deleted: file is still in storage")
+        toast("Not deleted: file is still in storage. $diag")
       }
       refreshKey++
     }
@@ -264,21 +328,44 @@ internal fun MediaLibrary(modifier: Modifier = Modifier) {
    * could be deleted while the file stayed, orphaning it with no way
    * to ask consent afterwards.
    */
-  fun deleteFileAndRow(item: MediaLibraryItem) {
-    try {
-      context.contentResolver.delete(item.uri, null, null)
-    } catch (e: RecoverableSecurityException) {
-      throw e
-    } catch (_: Exception) {
-      // Already deleted by the system, or still denied; verified later.
-    }
-    item.filePath?.let { path ->
-      try {
-        val file = File(path)
-        if (file.exists()) file.delete()
-      } catch (_: Exception) {
+  fun deleteFileAndRow(item: MediaLibraryItem, stage: String): String {
+    val file = realFile(item)
+    val fileBefore = file?.exists()
+    var rows = -1
+    var error = ""
+    // Real file first while we still know where it is: deleting the row
+    // first can orphan the file with no consent route left to reach it.
+    var fileDeleted: Boolean? = null
+    if (file != null && fileBefore == true) {
+      fileDeleted = try {
+        file.delete()
+      } catch (e: Exception) {
+        error = "file:${e.javaClass.simpleName}:${e.message}"
+        false
       }
     }
+    try {
+      rows = context.contentResolver.delete(normalizedUri(item), null, null)
+    } catch (e: RecoverableSecurityException) {
+      deleteLog(stage, item, "rows=$rows fileBefore=$fileBefore fileDeleted=$fileDeleted rse")
+      throw e
+    } catch (e: Exception) {
+      error = (error + " row:${e.javaClass.simpleName}:${e.message}").trim()
+    }
+    val diag = "stage=$stage rows=$rows fileBefore=$fileBefore " +
+      "fileDeleted=$fileDeleted fileAfter=${file?.exists()}" +
+      if (error.isEmpty()) "" else " error=$error"
+    deleteLog(stage, item, diag)
+    return diag
+  }
+
+  fun recoverableFrom(e: Throwable): RecoverableSecurityException? {
+    var cause: Throwable? = e
+    while (cause != null) {
+      if (cause is RecoverableSecurityException) return cause
+      cause = cause.cause
+    }
+    return null
   }
 
   suspend fun migratePlaybackState(oldName: String, newName: String) {
@@ -298,23 +385,28 @@ internal fun MediaLibrary(modifier: Modifier = Modifier) {
   val deleteLauncher = rememberLauncherForActivityResult(
     ActivityResultContracts.StartIntentSenderForResult(),
   ) { result ->
-    val item = pendingDelete.value
-    pendingDelete.value = null
+    val item = pendingDeleteItem()
+    setPendingDelete(null)
+    deleteLog("consent-result", item, "resultCode=${result.resultCode}")
     if (item != null) {
       if (result.resultCode == android.app.Activity.RESULT_OK) {
-        // Android 10 consent only GRANTS write permission; it deletes
-        // nothing. Android 11+ createDeleteRequest deletes itself.
-        // Either way finish the job here: real file + row, then verify
-        // both are gone before claiming anything was freed.
-        scope.launch {
-          withContext(Dispatchers.IO) {
-            try {
-              deleteFileAndRow(item)
-            } catch (_: Exception) {
-              // Verified honestly by afterDelete below.
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+          // createDeleteRequest already deleted it; verify only. Never
+          // re-delete or File.delete a possibly stale/fabricated path.
+          afterDelete(item, "stage=system-delete result=ok")
+        } else {
+          // Android 10 consent only GRANTS permission; it deletes
+          // nothing. Finish here: real file + row, then verify.
+          scope.launch {
+            val diag = withContext(Dispatchers.IO) {
+              try {
+                deleteFileAndRow(item, "post-consent")
+              } catch (e: Exception) {
+                "stage=post-consent error=${e.javaClass.simpleName}:${e.message}"
+              }
             }
+            afterDelete(item, diag)
           }
-          afterDelete(item)
         }
       } else {
         toast("Delete cancelled: file kept in storage")
@@ -323,6 +415,21 @@ internal fun MediaLibrary(modifier: Modifier = Modifier) {
     } else {
       refreshKey++
     }
+  }
+  // Android 10 raw-file cleanup needs WRITE_EXTERNAL_STORAGE (declared
+  // maxSdk 29 but previously never requested): without it the row can
+  // go while File.delete silently fails and the file stays orphaned.
+  var writePendingUri by rememberSaveable { mutableStateOf<String?>(null) }
+  var startQDelete: (MediaLibraryItem) -> Unit = {}
+  val writePermissionLauncher = rememberLauncherForActivityResult(
+    ActivityResultContracts.RequestPermission(),
+  ) { granted ->
+    val item = pendingDeleteItem()
+    deleteLog("write-permission", item, "granted=$granted")
+    writePendingUri = null
+    // Proceed either way: consent may still delete via MediaStore, and
+    // the diagnostic toast/log will name the stage if it cannot.
+    if (item != null) startQDelete(item)
   }
   val writeLauncher = rememberLauncherForActivityResult(
     ActivityResultContracts.StartIntentSenderForResult(),
@@ -344,94 +451,117 @@ internal fun MediaLibrary(modifier: Modifier = Modifier) {
     }
   }
   fun launchSystemDelete(item: MediaLibraryItem): Boolean {
-    val sender = try {
-      when {
-        Build.VERSION.SDK_INT >= Build.VERSION_CODES.R ->
-          MediaStore.createDeleteRequest(
-            context.contentResolver, listOf(item.uri),
-          ).intentSender
-        else -> null
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return false
+    // Normalized Video-collection URI first, original as fallback.
+    for (uri in listOf(normalizedUri(item), item.uri).distinct()) {
+      try {
+        val sender = MediaStore.createDeleteRequest(
+          context.contentResolver, listOf(uri),
+        ).intentSender
+        setPendingDelete(item)
+        deleteLog("system-delete-launch", item, "uri=$uri")
+        deleteLauncher.launch(IntentSenderRequest.Builder(sender).build())
+        return true
+      } catch (e: Exception) {
+        deleteLog(
+          "system-delete-launch", item,
+          "uri=$uri error=${e.javaClass.simpleName}:${e.message}",
+        )
       }
-    } catch (_: Exception) {
-      null
-    } ?: return false
-    pendingDelete.value = item
-    deleteLauncher.launch(IntentSenderRequest.Builder(sender).build())
-    return true
+    }
+    return false
+  }
+
+  startQDelete = { item ->
+    // Android 10: the only way to get the consent intent is to attempt
+    // the MediaStore delete and catch RecoverableSecurityException.
+    // Attempt ONLY that (never File.delete first): on denial nothing
+    // has changed; on Allow the callback deletes file + row.
+    scope.launch {
+      var sender: android.content.IntentSender? = null
+      var diag = ""
+      withContext(Dispatchers.IO) {
+        try {
+          val rows = context.contentResolver.delete(normalizedUri(item), null, null)
+          diag = "stage=consent-attempt rows=$rows fileExists=${realFile(item)?.exists()}"
+          deleteLog("consent-attempt", item, diag)
+          if (rows > 0) {
+            // Deleted without consent (own file): clean the real file.
+            diag += " " + deleteFileAndRow(item, "no-consent-cleanup")
+          }
+          // rows == 0 with the file/row still present is a failure,
+          // NOT "no consent needed": afterDelete reports it as such.
+        } catch (e: Exception) {
+          val rse = recoverableFrom(e)
+          if (rse != null) {
+            sender = rse.userAction.actionIntent.intentSender
+            deleteLog("consent-attempt", item, "rse via ${e.javaClass.simpleName}")
+          } else {
+            diag = "stage=consent-attempt error=${e.javaClass.simpleName}:${e.message}"
+            deleteLog("consent-attempt", item, diag)
+          }
+        }
+      }
+      if (sender != null) {
+        setPendingDelete(item)
+        deleteLauncher.launch(IntentSenderRequest.Builder(sender!!).build())
+      } else {
+        afterDelete(item, diag)
+      }
+    }
   }
 
   doDelete = delete@{ item ->
-    // Consent FIRST, exactly one confirmation, nothing attempted (and
-    // no toast) before the user answers it. The v1.1.9 flow tried to
-    // delete first, swallowed Android 10's RecoverableSecurityException,
-    // could delete the MediaStore row while the file stayed, reported
-    // "Not deleted" and only then showed the Allow dialog.
+    deleteLog("start", item, "sdk=${Build.VERSION.SDK_INT}")
     if (needsSystemConsent(item)) {
       if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-        // Android 11+: createDeleteRequest is the single confirmation;
-        // its callback finishes and verifies. No prior delete attempt.
         if (!launchSystemDelete(item)) {
-          toast("Delete failed: file is still in storage")
-          refreshKey++
+          afterDelete(item, "stage=system-delete-launch failed")
         }
         return@delete
       }
-      // Android 10: the only way to get the consent intent is to attempt
-      // the MediaStore delete and catch RecoverableSecurityException.
-      // Attempt ONLY that (never File.delete first): on denial nothing
-      // has changed; on Allow the callback deletes file + row.
-      scope.launch {
-        val sender = withContext(Dispatchers.IO) {
-          try {
-            context.contentResolver.delete(item.uri, null, null)
-            null
-          } catch (e: RecoverableSecurityException) {
-            e.userAction.actionIntent.intentSender
-          } catch (_: Exception) {
-            null
-          }
-        }
-        if (sender != null) {
-          pendingDelete.value = item
-          deleteLauncher.launch(IntentSenderRequest.Builder(sender).build())
-        } else {
-          // No consent needed after all: clean up any remaining file,
-          // then verify before reporting.
-          withContext(Dispatchers.IO) {
-            try {
-              deleteFileAndRow(item)
-            } catch (_: Exception) {
-            }
-          }
-          afterDelete(item)
-        }
+      // Android 10: get WRITE first so post-consent raw-file cleanup
+      // can actually remove the file, then the consent attempt.
+      if (ContextCompat.checkSelfPermission(
+          context, Manifest.permission.WRITE_EXTERNAL_STORAGE,
+        ) != PackageManager.PERMISSION_GRANTED
+      ) {
+        setPendingDelete(item)
+        writePendingUri = item.uri.toString()
+        writePermissionLauncher.launch(Manifest.permission.WRITE_EXTERNAL_STORAGE)
+      } else {
+        startQDelete(item)
       }
       return@delete
     }
     // No system consent will appear (own file, broad access, or old
     // Android): the app dialog was the single confirmation. Delete,
-    // and if Android still refuses, fall back to its consent dialog
-    // instead of an error toast.
+    // and if Android still refuses, fall back to its consent dialog.
     scope.launch {
       var sender: android.content.IntentSender? = null
+      var diag = ""
       val gone = withContext(Dispatchers.IO) {
         try {
-          deleteFileAndRow(item)
-        } catch (e: RecoverableSecurityException) {
-          sender = e.userAction.actionIntent.intentSender
-        } catch (_: Exception) {
+          diag = deleteFileAndRow(item, "direct")
+        } catch (e: Exception) {
+          val rse = recoverableFrom(e)
+          if (rse != null) {
+            sender = rse.userAction.actionIntent.intentSender
+          } else {
+            diag = "stage=direct error=${e.javaClass.simpleName}:${e.message}"
+          }
         }
         isGone(item)
       }
       when {
-        gone -> afterDelete(item)
+        gone -> afterDelete(item, diag)
         sender != null -> {
-          pendingDelete.value = item
+          setPendingDelete(item)
           deleteLauncher.launch(IntentSenderRequest.Builder(sender!!).build())
         }
         Build.VERSION.SDK_INT >= Build.VERSION_CODES.R &&
           launchSystemDelete(item) -> Unit
-        else -> afterDelete(item)
+        else -> afterDelete(item, diag)
       }
     }
   }
@@ -693,7 +823,19 @@ internal fun MediaLibrary(modifier: Modifier = Modifier) {
             // One confirmation only: when Android will show its own
             // consent dialog, go straight there; otherwise the app's
             // dialog below is the only one.
-            if (needsSystemConsent(item)) doDelete(item) else deleteItem = item
+            // Android 10 own/writable files delete with no system
+            // dialog, so the app dialog must be their confirmation;
+            // other files go straight to Android's Allow (one dialog).
+            val writableOwn = Build.VERSION.SDK_INT == Build.VERSION_CODES.Q &&
+              item.pathIsReal && item.filePath?.let { File(it).canWrite() } == true &&
+              ContextCompat.checkSelfPermission(
+                context, Manifest.permission.WRITE_EXTERNAL_STORAGE,
+              ) == PackageManager.PERMISSION_GRANTED
+            if (needsSystemConsent(item) && !writableOwn) {
+              doDelete(item)
+            } else {
+              deleteItem = item
+            }
           }
           if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && !hasBroadAccess()) {
             MenuOption("Stop Android asking to delete") {
@@ -1272,6 +1414,8 @@ private fun queryCollection(
             ).absolutePath
           }
         },
+        pathIsReal = dataColumn >= 0 && !cursor.isNull(dataColumn) &&
+          !cursor.getString(dataColumn).isNullOrBlank(),
         ownerPackage = if (ownerColumn >= 0 && !cursor.isNull(ownerColumn)) {
           cursor.getString(ownerColumn)
         } else {
