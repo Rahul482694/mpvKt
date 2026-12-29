@@ -30,6 +30,7 @@ fun PlayerSheets(
   subtitles: ImmutableList<TrackNode>,
   onAddSubtitle: (Uri) -> Unit,
   onSelectSubtitle: (Int) -> Unit,
+  onSelectSecondarySubtitle: (Int) -> Unit,
   // online subtitle search (Wyzie Subs)
   wyzie: WyzieSubtitles,
   mediaTitle: String,
@@ -85,6 +86,7 @@ fun PlayerSheets(
       SubtitlesSheet(
         tracks = subtitles.toImmutableList(),
         onSelect = onSelectSubtitle,
+        onSelectSecondary = onSelectSecondarySubtitle,
         onAddSubtitle = { subtitlesPicker.launch(arrayOf("*/*")) },
         onOpenSubtitleDownload = { onOpenSheet(Sheets.SubtitleDownload) },
         onOpenSubtitleSettings = { onOpenPanel(Panels.SubtitleSettings) },

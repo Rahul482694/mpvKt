@@ -34,6 +34,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -83,18 +84,20 @@ object HomeScreen : Screen {
     val resolver = remember { YtDlpResolver() }
     var resolveJob by remember { mutableStateOf<Job?>(null) }
     var resolveError by remember { mutableStateOf<String?>(null) }
+    var errorDetails by remember { mutableStateOf<String?>(null) }
     var savedLinks by remember { mutableStateOf<List<SavedLink>>(emptyList()) }
     var appUpdate by remember { mutableStateOf<AppRelease?>(null) }
     LaunchedEffect(Unit) { appUpdate = checkForAppUpdate(context); prewarmYtDlp(context) }
 
     // Open a network link: save it, resolve page links with yt-dlp, resume
     // where he left off. Direct media links play without yt-dlp.
-    fun openNetworkLink(rawUrl: String) {
+    fun openNetworkLink(rawUrl: String, ytdlp: Boolean) {
       val url = firstLink(rawUrl) ?: rawUrl.trim()
       if (url.isEmpty() || resolving) return
       resolving = true
       resolveError = null
-      resolveStatus = context.getString(R.string.home_resolving_ytdlp)
+      errorDetails = null
+      resolveStatus = if (ytdlp) context.getString(R.string.home_resolving_ytdlp) else ""
       resolveElapsed = 0
       resolveJob = scope.launch {
         val ticker = launch {
@@ -105,19 +108,20 @@ object HomeScreen : Screen {
         }
         try {
           val resumeSeconds = NetworkHistory.get(context, url)?.positionSeconds ?: 0
-          NetworkHistory.recordOpened(context, url, null)
-          val resolved = if (!needsYtDlp(url)) {
+          NetworkHistory.recordOpened(context, url, null, ytdlp)
+          val resolved = if (!ytdlp) {
             ResolvedStream(url, null, emptyMap())
           } else {
             resolver.resolve(context, url) { resolveStatus = it }
           }
-          NetworkHistory.recordOpened(context, url, resolved.title)
+          NetworkHistory.recordOpened(context, url, resolved.title, ytdlp)
           showUrlDialog = false
           context.startActivity(playerIntent(context, url, resolved, resumeSeconds))
         } catch (e: CancellationException) {
           // User cancelled: process already destroyed, dialog stays open.
           resolveError = null
         } catch (e: Throwable) { // yt-dlp init can throw Error (e.g. ExceptionInInitializerError), not just Exception
+          errorDetails = (e as? ResolveException)?.details ?: e.stackTraceToString().take(2000)
           resolveError = e.message?.takeIf { it.isNotBlank() }
             ?: context.getString(R.string.home_resolve_failed)
         } finally {
@@ -206,6 +210,9 @@ object HomeScreen : Screen {
       // An empty box is neutral: only flag a protocol problem once something is typed.
       val urlText = uri.text.toString()
       val isUrlValid = urlText.isBlank() || isURLValid(urlText)
+      // picked automatically for known video sites until he taps one himself
+      var chosenMode by remember { mutableStateOf<Boolean?>(null) }
+      val useYtDlp = chosenMode ?: needsYtDlp(firstLink(urlText) ?: urlText.trim())
       AlertDialog(
         onDismissRequest = { if (resolving) { resolver.cancel(); resolveJob?.cancel() } else showUrlDialog = false },
         title = { Text(stringResource(R.string.home_open_url)) },
@@ -230,7 +237,29 @@ object HomeScreen : Screen {
               lineLimits = TextFieldLineLimits.SingleLine,
               enabled = !resolving,
             )
-            if (resolving) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+              listOf(false to "Direct link", true to "yt-dlp").forEach { (value, label) ->
+                Row(
+                  modifier = Modifier
+                    .clickable(enabled = !resolving) { chosenMode = value }
+                    .padding(end = 16.dp),
+                  verticalAlignment = Alignment.CenterVertically,
+                ) {
+                  RadioButton(selected = useYtDlp == value, onClick = { chosenMode = value }, enabled = !resolving)
+                  Text(label)
+                }
+              }
+            }
+            val details = errorDetails
+            if (details != null && resolveError != null) {
+              TextButton(
+                onClick = {
+                  val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                  clipboard.setPrimaryClip(android.content.ClipData.newPlainText("mpvKt error", details))
+                },
+              ) { Text("Copy full error") }
+            }
+            if (resolving && resolveStatus.isNotEmpty()) {
               Row(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -249,7 +278,7 @@ object HomeScreen : Screen {
                   Row(
                     modifier = Modifier
                       .fillMaxWidth()
-                      .clickable(enabled = !resolving) { openNetworkLink(link.url) }
+                      .clickable(enabled = !resolving) { openNetworkLink(link.url, link.ytdlp) }
                       .padding(vertical = 6.dp),
                     verticalAlignment = Alignment.CenterVertically,
                   ) {
@@ -304,7 +333,7 @@ object HomeScreen : Screen {
         },
         confirmButton = {
           TextButton(
-            onClick = { openNetworkLink(uri.text.toString()) },
+            onClick = { openNetworkLink(uri.text.toString(), useYtDlp) },
             enabled = uri.text.isNotBlank() && isUrlValid && !resolving,
           ) {
             Text(stringResource(R.string.home_open_url))
@@ -354,6 +383,5 @@ object HomeScreen : Screen {
 
   const val EXTRA_ORIGINAL_URL = "mpvkt_original_url"
   const val EXTRA_AUDIO_URL = "mpvkt_audio_url"
-  const val EXTRA_YTDLP_TRIED = "mpvkt_ytdlp_tried"
   const val EXTRA_CAPTION_URLS = "mpvkt_caption_urls"
 }

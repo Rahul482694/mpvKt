@@ -619,6 +619,7 @@ private fun PlayerSheetsHost(
     subtitles = subtitles,
     onAddSubtitle = playerManager.tracks::addSubtitle,
     onSelectSubtitle = playerManager.tracks::selectSubtitle,
+    onSelectSecondarySubtitle = playerManager.tracks::selectSecondarySubtitle,
     wyzie = playerManager.wyzie,
     mediaTitle = mediaTitle,
     onOpenSheet = onOpenSheet,

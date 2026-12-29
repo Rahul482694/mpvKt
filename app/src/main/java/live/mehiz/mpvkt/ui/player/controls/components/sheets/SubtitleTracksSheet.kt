@@ -1,6 +1,6 @@
 package live.mehiz.mpvkt.ui.player.controls.components.sheets
 
-import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -31,6 +31,7 @@ import me.zhanghai.compose.preference.ProvidePreferenceLocals
 fun SubtitlesSheet(
   tracks: ImmutableList<TrackNode>,
   onSelect: (Int) -> Unit,
+  onSelectSecondary: (Int) -> Unit,
   onAddSubtitle: () -> Unit,
   onOpenSubtitleDownload: () -> Unit,
   onOpenSubtitleSettings: () -> Unit,
@@ -63,6 +64,7 @@ fun SubtitlesSheet(
         title = getTrackTitle(track),
         selected = track.mainSelection?.toInt() ?: -1,
         onClick = { onSelect(track.id) },
+        onLongClick = { onSelectSecondary(track.id) },
       )
     },
     footer = {
@@ -79,11 +81,17 @@ fun SubtitlesSheet(
 }
 
 @Composable
-fun SubtitleTrackRow(title: String, selected: Int, onClick: () -> Unit, modifier: Modifier = Modifier) {
+fun SubtitleTrackRow(
+  title: String,
+  selected: Int,
+  onClick: () -> Unit,
+  onLongClick: () -> Unit,
+  modifier: Modifier = Modifier,
+) {
   Row(
     modifier = modifier
       .fillMaxWidth()
-      .clickable(onClick = onClick)
+      .combinedClickable(onClick = onClick, onLongClick = onLongClick)
       .padding(start = MaterialTheme.spacing.smaller, end = MaterialTheme.spacing.medium),
     verticalAlignment = Alignment.CenterVertically,
   ) {

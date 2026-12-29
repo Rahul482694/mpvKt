@@ -263,6 +263,13 @@ internal fun MediaLibrary(modifier: Modifier = Modifier) {
     }
   }
 
+  fun doSystemDelete(item: MediaLibraryItem) {
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return
+    pendingDelete = item
+    val sender = MediaStore.createDeleteRequest(context.contentResolver, listOf(item.uri)).intentSender
+    deleteLauncher.launch(IntentSenderRequest.Builder(sender).build())
+  }
+
   fun doDelete(item: MediaLibraryItem) {
     scope.launch {
       try {
@@ -532,7 +539,11 @@ internal fun MediaLibrary(modifier: Modifier = Modifier) {
             renameText = item.name
             renameItem = item
           }
-          MenuOption("Delete") { menuItem = null; deleteItem = item }
+          MenuOption("Delete") {
+            menuItem = null
+            // Android 11 always shows its own dialog, so do not ask a second time
+            if (Build.VERSION.SDK_INT == Build.VERSION_CODES.R) doSystemDelete(item) else deleteItem = item
+          }
         }
       },
       confirmButton = {},
@@ -571,11 +582,26 @@ internal fun MediaLibrary(modifier: Modifier = Modifier) {
       onDismissRequest = { deleteItem = null },
       title = { Text("Permanently delete?") },
       text = {
-        Text(
-          "Permanently delete ${item.name} from storage? " +
-            "This frees ${item.size.asHumanReadableByteCountBin()}, does not go to any " +
-            "recycle bin, and cannot be undone.",
-        )
+        Column {
+          Text(
+            "Permanently delete ${item.name} from storage? " +
+              "This frees ${item.size.asHumanReadableByteCountBin()}, does not go to any " +
+              "recycle bin, and cannot be undone.",
+          )
+          if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && !MediaStore.canManageMedia(context)) {
+            TextButton(
+              onClick = {
+                deleteItem = null
+                context.startActivity(
+                  Intent(
+                    android.provider.Settings.ACTION_REQUEST_MANAGE_MEDIA,
+                    android.net.Uri.parse("package:${context.packageName}"),
+                  ),
+                )
+              },
+            ) { Text("Stop Android asking again") }
+          }
+        }
       },
       confirmButton = {
         TextButton(onClick = { deleteItem = null; doDelete(item) }) { Text("Delete") }

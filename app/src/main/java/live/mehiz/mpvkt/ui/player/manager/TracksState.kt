@@ -26,16 +26,26 @@ class TracksState(private val mpv: MPV, private val context: Context, json: Json
   val audio: StateFlow<ImmutableList<TrackNode>> =
     trackList.mapState(scope, { persistentListOf() }) { list -> list.filter { it.isAudio }.toImmutableList() }
 
+  /** Tap: show this subtitle instead of the current one, or switch it off. */
   fun selectSubtitle(id: Int) {
     val sid = mpv.getPropertyInt("sid")
     val secondarySid = mpv.getPropertyInt("secondary-sid")
-    val (primary, secondary) = when (id) {
-      sid -> secondarySid to null
-      secondarySid -> sid to null
-      else -> if (sid != null) sid to id else id to null
+    when (id) {
+      sid -> mpv.prop("sid", false)
+      // mpv ignores a track that the other slot still holds, so free it first
+      secondarySid -> mpv.prop("secondary-sid", false)
+      else -> mpv.prop("sid", id)
     }
-    primary?.let { mpv.prop("sid", it) } ?: mpv.prop("sid", false)
-    secondary?.let { mpv.prop("secondary-sid", it) } ?: mpv.prop("secondary-sid", false)
+  }
+
+  /** Long press: show this subtitle together with the first one. */
+  fun selectSecondarySubtitle(id: Int) {
+    if (id == mpv.getPropertyInt("secondary-sid")) {
+      mpv.prop("secondary-sid", false)
+      return
+    }
+    if (id == mpv.getPropertyInt("sid")) mpv.prop("sid", false)
+    mpv.prop("secondary-sid", id)
   }
 
   fun toggleAudio(id: Int) {

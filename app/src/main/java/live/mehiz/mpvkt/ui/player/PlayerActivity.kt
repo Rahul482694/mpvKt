@@ -16,7 +16,6 @@ import kotlinx.coroutines.Job
 import live.mehiz.mpvkt.R
 import live.mehiz.mpvkt.ui.home.HomeScreen
 import live.mehiz.mpvkt.ui.home.NetworkHistory
-import live.mehiz.mpvkt.ui.home.ResolvedStream
 import live.mehiz.mpvkt.ui.home.YtDlpResolver
 import live.mehiz.mpvkt.ui.home.firstLink
 import live.mehiz.mpvkt.ui.home.needsYtDlp
@@ -166,10 +165,6 @@ class PlayerActivity : AppCompatActivity() {
           PlayerViewModel.Event.CycleRotation -> cycleScreenRotations()
         }
       }
-      .launchIn(lifecycleScope)
-
-    service.pageLinks
-      .onEach { resolveAndPlay(it, playDirectOnFailure = false) }
       .launchIn(lifecycleScope)
 
     service.closeRequests
@@ -431,11 +426,6 @@ class PlayerActivity : AppCompatActivity() {
       startPlayback(if (direct == null) intent else Intent(Intent.ACTION_VIEW, Uri.parse(direct)))
       return
     }
-    resolveAndPlay(link, playDirectOnFailure = true)
-  }
-
-  private fun resolveAndPlay(link: String, playDirectOnFailure: Boolean) {
-    resolveJob?.cancel()
     resolveStatus = getString(R.string.home_resolving_ytdlp)
     resolveJob = lifecycleScope.launch {
       val resumeSeconds = NetworkHistory.get(this@PlayerActivity, link)?.positionSeconds ?: 0
@@ -445,17 +435,13 @@ class PlayerActivity : AppCompatActivity() {
         throw e
       } catch (e: Throwable) {
         Toast.makeText(this@PlayerActivity, e.message, Toast.LENGTH_LONG).show()
-        if (!playDirectOnFailure) {
-          resolveStatus = null
-          return@launch
-        }
-        // let mpv try the link itself
-        ResolvedStream(link, null, emptyMap())
+        resolveStatus = null
+        if (service?.hasMedia != true) finish()
+        return@launch
       }
-      NetworkHistory.recordOpened(this@PlayerActivity, link, resolved.title)
+      NetworkHistory.recordOpened(this@PlayerActivity, link, resolved.title, ytdlp = true)
       resolveStatus = null
       val playable = playerIntent(this@PlayerActivity, link, resolved, resumeSeconds)
-      playable.putExtra(HomeScreen.EXTRA_YTDLP_TRIED, true)
       setIntent(playable)
       startPlayback(playable)
     }

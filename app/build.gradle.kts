@@ -30,8 +30,8 @@ android {
     applicationId = "io.github.rahul482694.mpvkt"
     minSdk = 24
     targetSdk = 36
-    versionCode = 9
-    versionName = "1.1.7"
+    versionCode = 10
+    versionName = "1.1.8"
 
     vectorDrawables {
       useSupportLibrary = true
@@ -86,6 +86,8 @@ android {
     }
   }
   compileOptions {
+    // NewPipe Extractor needs newer Java library calls than older Android has
+    isCoreLibraryDesugaringEnabled = true
     sourceCompatibility = JavaVersion.VERSION_17
     targetCompatibility = JavaVersion.VERSION_17
   }
@@ -164,6 +166,9 @@ dependencies {
 
   implementation(libs.mpv.lib)
   implementation("io.github.junkfood02.youtubedl-android:library:0.18.1")
+  // YouTube extractor from the NewPipe app (GPL-3.0)
+  implementation("com.github.TeamNewPipe:NewPipeExtractor:v0.27.2")
+  coreLibraryDesugaring("com.android.tools:desugar_jdk_libs_nio:2.1.5")
 
   implementation(libs.metrox.viewmodel.compose)
   implementation(libs.seeker)

@@ -42,6 +42,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.launchIn
@@ -55,7 +56,6 @@ import live.mehiz.mpvkt.database.entities.PlaybackStateEntity
 import live.mehiz.mpvkt.ui.home.HomeScreen
 import live.mehiz.mpvkt.ui.home.NetworkHistory
 import live.mehiz.mpvkt.ui.home.forgetStream
-import live.mehiz.mpvkt.ui.home.isDirectMediaUrl
 import live.mehiz.mpvkt.ui.player.controls.components.panels.toColorHexString
 import live.mehiz.mpvkt.ui.player.manager.PlayerManager
 import java.io.File
@@ -103,11 +103,6 @@ class MediaPlaybackService : MediaBrowserServiceCompat() {
 
   /** Emits when playback was stopped from outside the activity (notification, media session). */
   val closeRequests = _closeRequests.asSharedFlow()
-
-  private val _pageLinks = MutableSharedFlow<String>(extraBufferCapacity = 1)
-
-  /** Links mpv could not open directly, for the activity to try with yt-dlp. */
-  val pageLinks = _pageLinks.asSharedFlow()
 
   var fileName = ""
     private set
@@ -559,20 +554,14 @@ class MediaPlaybackService : MediaBrowserServiceCompat() {
 
   private fun onLoadFailed() {
     val intent = playIntent ?: return
-    val original = intent.getStringExtra(HomeScreen.EXTRA_ORIGINAL_URL)
-    // a cached stream address may have expired, resolve it again next time
-    original?.let { forgetStream(this, it) }
-
-    // a link played as it is may really be a web page: try yt-dlp once
-    val link = original ?: intent.dataString
-    if (link != null && link.startsWith("http") && link == (intent.dataString ?: link) &&
-      !intent.getBooleanExtra(HomeScreen.EXTRA_YTDLP_TRIED, false) &&
-      !isDirectMediaUrl(link) && _pageLinks.subscriptionCount.value > 0
-    ) {
-      _pageLinks.tryEmit(link)
-      return
+    // some streams report an end while they are still opening, so wait and look again
+    scope.launch {
+      delay(2000)
+      if (playIntent !== intent || fileLoaded || mpv.getPropertyString("idle-active") != "yes") return@launch
+      // a cached stream address may have expired, resolve it again next time
+      intent.getStringExtra(HomeScreen.EXTRA_ORIGINAL_URL)?.let { forgetStream(this@MediaPlaybackService, it) }
+      Toast.makeText(this@MediaPlaybackService, R.string.player_load_failed, Toast.LENGTH_LONG).show()
     }
-    Toast.makeText(this, R.string.player_load_failed, Toast.LENGTH_LONG).show()
   }
 
   private fun onFileLoaded() {
