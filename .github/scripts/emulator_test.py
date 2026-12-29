@@ -458,8 +458,17 @@ def main():
         wait_text("home-relaunch", "Search videos")
 
     def player_open():
-        activities = adb("shell", "dumpsys", "activity", "activities").stdout
-        return "PlayerActivity" in activities
+        # Top resumed activity only: dumpsys also lists recent tasks, where a
+        # previous source's player would give a false positive.
+        out = adb("shell", "dumpsys", "activity", "activities").stdout
+        for line in out.splitlines():
+            if "ResumedActivity" in line or "topResumedActivity" in line:
+                return "PlayerActivity" in line
+        focus = adb("shell", "dumpsys", "window", "windows").stdout
+        for line in focus.splitlines():
+            if "mCurrentFocus" in line:
+                return "PlayerActivity" in line
+        return False
 
     def test_source(name, url, timeout=150):
         adb("logcat", "-c")
