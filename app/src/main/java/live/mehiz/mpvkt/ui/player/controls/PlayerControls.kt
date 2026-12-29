@@ -657,7 +657,14 @@ private fun PlayerSheetsHost(
           context, url, maxHeightOverride = height,
         )
         setMaxHeight(context, height)
-        val intent = playerIntent(context, url, resolved, positionSeconds)
+        val intent = playerIntent(
+          context,
+          url,
+          resolved,
+          positionSeconds,
+          preferredAudioLanguage =
+            audioTracks.firstOrNull { it.selected == true }?.lang,
+        )
         if (wasPaused) intent.putExtra(HomeScreen.EXTRA_START_PAUSED, true)
         // singleTask PlayerActivity: onNewIntent reloads in place,
         // keeping the service, position and saved track choices.

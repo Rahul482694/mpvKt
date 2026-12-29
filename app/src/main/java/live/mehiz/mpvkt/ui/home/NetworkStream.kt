@@ -119,6 +119,17 @@ internal object NetworkHistory {
     context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
 }
 
+/**
+ * One caption or audio track handed to the player. [title] is the clean row
+ * label shown in the sheet, e.g. "English (auto-generated)" or "Hindi" —
+ * never a URL or stream parameters.
+ */
+internal data class CaptionTrack(
+  val url: String,
+  val title: String,
+  val language: String,
+)
+
 internal data class ResolvedStream(
   val streamUrl: String,
   val title: String?,
@@ -126,7 +137,10 @@ internal data class ResolvedStream(
   // Separate audio stream (yt-dlp bv+ba) handed to mpv as an audio track.
   val audioUrl: String? = null,
   // Caption tracks; added to the player without being switched on.
-  val subtitles: List<String> = emptyList(),
+  val subtitles: List<CaptionTrack> = emptyList(),
+  // Every audio language the source offers (original first, then dubs);
+  // the first is the one that starts playing.
+  val audioTracks: List<CaptionTrack> = emptyList(),
   // Actual height of the chosen video stream, when the extractor knows it.
   val height: Int? = null,
   // Heights the source offers, for the in-player quality sheet.
@@ -284,7 +298,7 @@ private fun scheduleYtDlpUpdate(context: Context) {
 }
 
 // Re-opening a recent link is instant while its stream address is still valid.
-private const val RESOLVE_CACHE_KEY = "resolve_cache"
+private const val RESOLVE_CACHE_KEY = "resolve_cache_v2"
 private const val RESOLVE_CACHE_TTL_MS = 4L * 60 * 60 * 1000
 
 private fun cacheKey(height: Int, url: String) = "$height|$url"
@@ -317,13 +331,32 @@ private fun cachedStream(context: Context, url: String, height: Int): ResolvedSt
     val headers = entry.optJSONObject("headers")?.let { h ->
       h.keys().asSequence().associateWith { h.optString(it) }
     } ?: emptyMap()
-    val subs = entry.optJSONArray("subs")?.let { a -> (0 until a.length()).map { a.getString(it) } }
+    val subs = entry.optJSONArray("subs")?.let { a ->
+      (0 until a.length()).mapNotNull { i ->
+        // current form is an object; a bare string is a pre-1.1.10 entry
+        a.optJSONObject(i)?.let { o ->
+          o.optString("url").takeIf { it.isNotBlank() }?.let {
+            CaptionTrack(it, o.optString("title"), o.optString("lang"))
+          }
+        } ?: a.optString(i).takeIf { it.isNotBlank() }?.let { CaptionTrack(it, "", "") }
+      }
+    }
+    val audios = entry.optJSONArray("audios")?.let { a ->
+      (0 until a.length()).mapNotNull { i ->
+        a.optJSONObject(i)?.let { o ->
+          o.optString("url").takeIf { it.isNotBlank() }?.let {
+            CaptionTrack(it, o.optString("title"), o.optString("lang"))
+          }
+        }
+      }
+    }
     ResolvedStream(
       entry.getString("stream"),
       entry.optString("title").ifBlank { null },
       headers,
       entry.optString("audio").ifBlank { null },
       subs ?: emptyList(),
+      audios ?: emptyList(),
       entry.optInt("height").takeIf { it > 0 },
       entry.optJSONArray("heights")?.let { a -> (0 until a.length()).map { a.getInt(it) } }
         ?: emptyList(),
@@ -347,7 +380,32 @@ private fun cacheStream(context: Context, url: String, height: Int, resolved: Re
         .put("stream", resolved.streamUrl)
         .put("title", resolved.title ?: "")
         .put("audio", resolved.audioUrl ?: "")
-        .put("subs", JSONArray(resolved.subtitles))
+      .put(
+        "audios",
+        JSONArray().apply {
+          resolved.audioTracks.forEach { track ->
+            put(
+              JSONObject()
+                .put("url", track.url)
+                .put("title", track.title)
+                .put("lang", track.language),
+            )
+          }
+        },
+      )
+        .put(
+        "subs",
+        JSONArray().apply {
+          resolved.subtitles.forEach { track ->
+            put(
+              JSONObject()
+                .put("url", track.url)
+                .put("title", track.title)
+                .put("lang", track.language),
+            )
+          }
+        },
+      )
         .put("headers", JSONObject(resolved.headers))
         .put("height", resolved.height ?: 0)
         .put("heights", JSONArray(resolved.availableHeights)),
@@ -590,7 +648,8 @@ internal class YtDlpResolver {
       info.optString("title").takeIf { it.isNotBlank() },
       headers,
       audio?.optString("url"),
-      captionUrls(info),
+      captionTracks(info),
+      audioTracks(info, audio),
       streamHeight(chosen),
       heights,
     )
@@ -606,18 +665,94 @@ internal class YtDlpResolver {
       .ifBlank { null }
   }
 
-  /** Captions made by the uploader, in English, Hindi or the phone's language. */
-  private fun captionUrls(info: JSONObject): List<String> {
-    val subtitles = info.optJSONObject("subtitles") ?: return emptyList()
-    val wanted = listOf(Locale.getDefault().language, "en", "hi").distinct()
-    return wanted.mapNotNull { language ->
-      val key = subtitles.keys().asSequence()
-        .firstOrNull { it == language || it.startsWith("$language-") } ?: return@mapNotNull null
-      val tracks = subtitles.optJSONArray(key) ?: return@mapNotNull null
-      (0 until tracks.length()).mapNotNull { tracks.optJSONObject(it) }
-        .firstOrNull { it.optString("ext") in setOf("vtt", "srt", "ass") }
-        ?.optString("url")?.takeIf { it.isNotBlank() }
+  /**
+   * Every audio language yt-dlp found (YouTube dubs included), best bitrate
+   * per language, original first. Clean labels only: "English (original)",
+   * "Hindi", "Japanese".
+   */
+  private fun audioTracks(info: JSONObject, chosen: JSONObject?): List<CaptionTrack> {
+    val formats = info.optJSONArray("formats") ?: return emptyList()
+    val audioOnly = (0 until formats.length()).mapNotNull { formats.optJSONObject(it) }
+      .filter {
+        it.optString("url").isNotBlank() &&
+          it.optString("acodec").let { codec -> codec.isNotBlank() && codec != "none" } &&
+          it.optString("vcodec").let { codec -> codec.isBlank() || codec == "none" }
+      }
+    if (audioOnly.size <= 1) return emptyList()
+    fun languageOf(format: JSONObject) =
+      format.optString("language").substringBefore('-').lowercase()
+    fun isOriginal(format: JSONObject) =
+      format.optString("format_note").contains("original", ignoreCase = true)
+    val byLanguage = audioOnly
+      .filter { languageOf(it).isNotEmpty() }
+      .groupBy { languageOf(it) to isOriginal(it) }
+      .values
+      .map { group -> group.maxByOrNull { it.optDouble("abr") }!! }
+    if (byLanguage.size <= 1) return emptyList()
+    val tracks = byLanguage.map { format ->
+      val language = languageOf(format)
+      val name = Locale.forLanguageTag(language).getDisplayLanguage(Locale.ENGLISH)
+        .ifEmpty { language }
+      val suffix = when {
+        isOriginal(format) -> " (original)"
+        format.optString("format_note").contains("descriptive", ignoreCase = true) ->
+          " (descriptive)"
+        else -> ""
+      }
+      CaptionTrack(format.optString("url"), name + suffix, language) to isOriginal(format)
     }
+    // Original first (it is what starts playing), then the rest by name.
+    return tracks.sortedWith(
+      compareByDescending<Pair<CaptionTrack, Boolean>> { it.second }
+        .thenBy { it.first.title },
+    ).map { it.first }
+  }
+
+  /**
+   * Caption tracks in English, Hindi or the phone's language: uploader-made
+   * first, then YouTube's auto-generated track, then its auto-translations.
+   * Row labels stay clean ("English", "Hindi (auto-translated)") — the name
+   * yt-dlp reports, never the caption URL.
+   */
+  private fun captionTracks(info: JSONObject): List<CaptionTrack> {
+    val wanted = listOf(Locale.getDefault().language, "en", "hi").distinct()
+    val result = mutableListOf<CaptionTrack>()
+
+    fun pick(source: JSONObject?, language: String, suffix: String): CaptionTrack? {
+      if (source == null) return null
+      val key = source.keys().asSequence()
+        .firstOrNull { it == language || it.startsWith("$language-") } ?: return null
+      val tracks = source.optJSONArray(key) ?: return null
+      val track = (0 until tracks.length()).mapNotNull { tracks.optJSONObject(it) }
+        .firstOrNull { it.optString("ext") in setOf("vtt", "srt", "ass") } ?: return null
+      val url = track.optString("url").takeIf { it.isNotBlank() } ?: return null
+      val base = track.optString("name").substringBefore(" (").trim()
+        .ifBlank { Locale.forLanguageTag(language).getDisplayLanguage(Locale.ENGLISH) }
+        .ifBlank { language }
+      return CaptionTrack(url, base + suffix, language)
+    }
+
+    val manual = info.optJSONObject("subtitles")
+    wanted.forEach { language -> pick(manual, language, "")?.let(result::add) }
+
+    // yt-dlp lists YouTube's speech-recognition track under "<lang>-orig" and
+    // its auto-translations under each target language in automatic_captions.
+    val automatic = info.optJSONObject("automatic_captions")
+    if (automatic != null) {
+      val originalKey = automatic.keys().asSequence().firstOrNull { it.endsWith("-orig") }
+      val originalLanguage = originalKey?.removeSuffix("-orig")
+      if (originalLanguage != null && result.none { it.language == originalLanguage }) {
+        pick(automatic, originalKey, " (auto-generated)")?.let {
+          result.add(it.copy(language = originalLanguage))
+        }
+      }
+      wanted.forEach { language ->
+        if (language != originalLanguage && result.none { it.language == language }) {
+          pick(automatic, language, " (auto-translated)")?.let(result::add)
+        }
+      }
+    }
+    return result.distinctBy { it.url }
   }
 }
 
@@ -627,14 +762,43 @@ internal fun playerIntent(
   originalUrl: String,
   resolved: ResolvedStream,
   resumeSeconds: Int,
+  preferredAudioLanguage: String? = null,
 ): Intent {
   val intent = Intent(Intent.ACTION_VIEW, Uri.parse(resolved.streamUrl))
   intent.setClass(context, PlayerActivity::class.java)
   intent.putExtra(HomeScreen.EXTRA_ORIGINAL_URL, originalUrl)
   resolved.title?.let { intent.putExtra("title", it) }
   resolved.audioUrl?.let { intent.putExtra(HomeScreen.EXTRA_AUDIO_URL, it) }
+  if (resolved.audioTracks.isNotEmpty()) {
+    intent.putExtra(
+      HomeScreen.EXTRA_AUDIO_URLS,
+      resolved.audioTracks.map { it.url }.toTypedArray(),
+    )
+    intent.putExtra(
+      HomeScreen.EXTRA_AUDIO_TITLES,
+      resolved.audioTracks.map { it.title }.toTypedArray(),
+    )
+    intent.putExtra(
+      HomeScreen.EXTRA_AUDIO_LANGS,
+      resolved.audioTracks.map { it.language }.toTypedArray(),
+    )
+    preferredAudioLanguage?.takeIf { it.isNotBlank() }?.let {
+      intent.putExtra(HomeScreen.EXTRA_PREFERRED_AUDIO_LANG, it)
+    }
+  }
   if (resolved.subtitles.isNotEmpty()) {
-    intent.putExtra(HomeScreen.EXTRA_CAPTION_URLS, resolved.subtitles.toTypedArray())
+    intent.putExtra(
+      HomeScreen.EXTRA_CAPTION_URLS,
+      resolved.subtitles.map { it.url }.toTypedArray(),
+    )
+    intent.putExtra(
+      HomeScreen.EXTRA_CAPTION_TITLES,
+      resolved.subtitles.map { it.title }.toTypedArray(),
+    )
+    intent.putExtra(
+      HomeScreen.EXTRA_CAPTION_LANGS,
+      resolved.subtitles.map { it.language }.toTypedArray(),
+    )
   }
   resolved.height?.let { intent.putExtra(HomeScreen.EXTRA_QUALITY_HEIGHT, it) }
   if (resolved.availableHeights.isNotEmpty()) {

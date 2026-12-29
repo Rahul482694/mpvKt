@@ -586,8 +586,13 @@ class MediaPlaybackService : MediaBrowserServiceCompat() {
     mpv.command("change-list", "audio-files", "clr", "")
     mpv.setPropertyString("force-media-title", intent.getStringExtra("title") ?: "")
 
-    intent.getStringExtra(HomeScreen.EXTRA_AUDIO_URL)?.let {
-      mpv.command("change-list", "audio-files", "append", it)
+    // With named audio tracks (original + dubs) they are added in
+    // onFileLoaded via audio-add, which carries the clean language label;
+    // audio-files would show the raw stream URL as the track name instead.
+    if (intent.getStringArrayExtra(HomeScreen.EXTRA_AUDIO_URLS).isNullOrEmpty()) {
+      intent.getStringExtra(HomeScreen.EXTRA_AUDIO_URL)?.let {
+        mpv.command("change-list", "audio-files", "append", it)
+      }
     }
     intent.getStringArrayExtra("headers")?.toList()?.chunked(2)?.filter { it.size == 2 }?.forEach { (name, value) ->
       if (name.equals("User-Agent", ignoreCase = true)) {
@@ -620,9 +625,44 @@ class MediaPlaybackService : MediaBrowserServiceCompat() {
     if (intent.getStringExtra("title") == null && (title.isNullOrBlank() || title.isDigitsOnly())) {
       mpv.setPropertyString("force-media-title", fileName)
     }
+    intent.getStringArrayExtra(HomeScreen.EXTRA_AUDIO_URLS)?.let { audios ->
+      val titles = intent.getStringArrayExtra(HomeScreen.EXTRA_AUDIO_TITLES)
+      val langs = intent.getStringArrayExtra(HomeScreen.EXTRA_AUDIO_LANGS)
+      val preferred = intent.getStringExtra(HomeScreen.EXTRA_PREFERRED_AUDIO_LANG)
+      val selectIndex = langs?.indexOfFirst { it == preferred }
+        ?.takeIf { it >= 0 } ?: 0
+      // Original (or the language kept across a quality switch) starts
+      // playing; dubs are added unselected for the audio sheet. Tapping one
+      // switches aid in place, keeping position, quality and subtitles.
+      ioScope.launch {
+        audios.forEachIndexed { index, url ->
+          mpv.command(
+            "audio-add",
+            url,
+            if (index == selectIndex) "select" else "auto",
+            titles?.getOrNull(index).orEmpty(),
+            langs?.getOrNull(index).orEmpty(),
+          )
+        }
+      }
+    }
     intent.getStringArrayExtra(HomeScreen.EXTRA_CAPTION_URLS)?.let { captions ->
-      // downloaded off the main thread; "auto" adds them without switching them on
-      ioScope.launch { captions.forEach { mpv.command("sub-add", it, "auto") } }
+      val titles = intent.getStringArrayExtra(HomeScreen.EXTRA_CAPTION_TITLES)
+      val langs = intent.getStringArrayExtra(HomeScreen.EXTRA_CAPTION_LANGS)
+      // downloaded off the main thread; "auto" adds them without switching them on.
+      // Title/lang are passed so the subtitle sheet shows a clean name like
+      // "English (auto-generated)", not the caption URL.
+      ioScope.launch {
+        captions.forEachIndexed { index, url ->
+          mpv.command(
+            "sub-add",
+            url,
+            "auto",
+            titles?.getOrNull(index).orEmpty(),
+            langs?.getOrNull(index).orEmpty(),
+          )
+        }
+      }
     }
     val name = fileName
     ioScope.launch { loadVideoPlaybackState(name) }

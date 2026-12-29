@@ -111,7 +111,10 @@ fun getTrackTitle(track: TrackNode): String {
   val hasLang = !track.lang.isNullOrBlank()
 
   return when {
-    hasTitle && hasLang -> stringResource(R.string.player_sheets_track_title_w_lang, track.id, title, track.lang)
+    // Titled rows stay a clean name only ("Hindi", "English (original)",
+    // "English (auto-generated)"): no language code or codec junk after it.
+    hasTitle ->
+      stringResource(R.string.player_sheets_track_title_wo_lang, track.id, title)
     hasTitle && !hasLang -> stringResource(R.string.player_sheets_track_title_wo_lang, track.id, title)
     !hasTitle && hasLang -> stringResource(
       if (track.isAudio) {
@@ -124,7 +127,7 @@ fun getTrackTitle(track: TrackNode): String {
     track.isSubtitle -> stringResource(R.string.player_sheets_chapter_title_substitute_subtitle, track.id)
     track.isAudio -> stringResource(R.string.player_sheets_chapter_title_substitute_audio, track.id)
     else -> "" // idk what to show tbh
-  } + trackDetail(track)
+  } + if (hasTitle || track.isSubtitle) "" else trackDetail(track)
 }
 
 /** Codec / channels / sample rate, so same-language tracks differ. */
