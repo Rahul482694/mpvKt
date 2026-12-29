@@ -582,10 +582,34 @@ def main():
                 return "PlayerActivity" in line
         return False
 
+    def open_url_fab(name):
+        # First source (direct-mp4) runs right after the recent-links
+        # dialog closes; home may not have redrawn the FAB yet, and a
+        # leftover dialog/keyboard can cover it. Recover: dismiss system
+        # dialogs, wait for home, relaunch once, retry silently (tap_desc
+        # would record a spurious FAIL for a recovered attempt).
+        for attempt in range(3):
+            dismiss_permission_dialogs(f"source-{name}-fab-dialog")
+            tree = dump(f"source-{name}-fab-{attempt}")
+            node = find(tree, desc="Open url")
+            if node is not None:
+                tap_node(node)
+                time.sleep(2)
+                return True
+            print(f"source {name}: Open url FAB not found "
+                  f"(attempt {attempt + 1}), recovering", flush=True)
+            if attempt == 0:
+                back(1)
+                wait_text("home-fab-retry", "Search videos")
+            elif attempt == 1:
+                relaunch_home()
+        return False
+
     def test_source(name, url, timeout=150, ytdlp=True):
         adb("logcat", "-c")
-        if not tap_desc("home-media", "Open url", wait=2):
-            record(f"source {name}: playing", False, "Open url FAB not found")
+        if not open_url_fab(name):
+            record(f"source {name}: playing", False,
+                   "Open url FAB not found after recovery retries")
             relaunch_home()
             return
         if not tap_text("home-url-dialog", "URL", wait=1):
@@ -724,7 +748,7 @@ def main():
     test_source("instagram-reel",
                 "https://www.instagram.com/reel/DhgTJxnxE_f/", timeout=120)
     test_source("vimeo", "https://vimeo.com/76979871", timeout=120)
-    test_source("x-twitter", "https://x.com/playstrumpcard/status/1695424220702888009", timeout=120)
+    test_source("x-twitter", "https://x.com/SpaceX/status/2135123539711697034", timeout=120)
     test_source("tiktok", "https://www.tiktok.com/@capcut/video/7174496839784221953", timeout=120)
     test_source("facebook-reel", "https://www.facebook.com/reel/2282986745765292/", timeout=120)
     test_source("reddit", "https://www.reddit.com/r/funny/comments/d8qo81/baby_crocodiles_sound_like_theyre_shooting_laser/", timeout=120)
