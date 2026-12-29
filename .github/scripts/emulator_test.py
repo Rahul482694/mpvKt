@@ -192,11 +192,24 @@ def dismiss_permission_dialogs(name="permission-dismiss", rounds=6):
 
 
 def setup_keyboard():
-    """Pre-empt the AOSP keyboard contacts prompt in the emulator only."""
+    """Disable every IME in the emulator so no keyboard ever covers a
+    dialog. `adb shell input text` injects key events directly and does
+    not need an IME shown. Hiding the IME with Back instead closed the
+    URL dialog and exited to the launcher (run 52478581109: all 13
+    sources 'confirm button not found', dialog dumps show the launcher),
+    because the dialog, not the IME, consumed the Back press."""
     for pkg in ("com.android.inputmethod.latin",
                 "com.google.android.inputmethod.latin"):
         adb("shell", "pm", "grant", pkg, "android.permission.READ_CONTACTS")
         adb("shell", "appops", "set", pkg, "READ_CONTACTS", "allow")
+    listed = adb("shell", "ime", "list", "-s").stdout
+    disabled = []
+    for ime in listed.split():
+        if "/" in ime:
+            adb("shell", "ime", "disable", ime)
+            disabled.append(ime)
+    adb("shell", "settings", "put", "secure", "default_input_method", "")
+    print(f"setup_keyboard: disabled IMEs {disabled}", flush=True)
 
 
 RESOLVING_RE = re.compile(
@@ -211,13 +224,16 @@ def keyboard_shown():
 
 
 def hide_keyboard():
-    """Back dismisses the IME first; only send it when the IME is up,
-    otherwise Back/Escape would close the URL dialog itself."""
-    if not keyboard_shown():
-        return False
-    adb("shell", "input", "keyevent", "4")
-    time.sleep(1)
-    return True
+    """Never send Back/Escape to hide the IME: run 52478581109 proved
+    the URL dialog consumes Back and closes (then the app exits to the
+    launcher), even when dumpsys reported the IME shown. IMEs are
+    disabled in setup_keyboard(), so the keyboard should never appear;
+    this only reports whether one somehow did."""
+    shown = keyboard_shown()
+    if shown:
+        print("hide_keyboard: IME still shown despite disable; "
+              "not sending Back (it would close the dialog)", flush=True)
+    return shown
 
 
 def confirm_button(tree):
@@ -613,9 +629,31 @@ def main():
             return True
 
         if not tap_confirm(f"source-{name}-dialog"):
-            record(f"source {name}: playing", False, "confirm button not found")
+            # Dialog may have closed under us. Verify, and reopen/retype
+            # once before giving up on this source.
+            print(f"source {name}: confirm not found, reopening dialog "
+                  f"and retyping once", flush=True)
             relaunch_home()
-            return
+            reopened = (
+                tap_desc("home-media", "Open url", wait=2)
+                and tap_text("home-url-dialog", "URL", wait=1)
+            )
+            if reopened:
+                adb("shell", "input", "text", url)
+                time.sleep(1)
+                dismiss_permission_dialogs(
+                    f"source-{name}-keyboard-dialog-retry")
+                tree = dump(f"source-{name}-dialog-retry")
+                mode_node = find(tree, text=mode_label)
+                if mode_node is not None:
+                    tap_node(mode_node)
+                    time.sleep(1)
+            if not reopened or not tap_confirm(
+                    f"source-{name}-dialog-retry"):
+                record(f"source {name}: playing", False,
+                       "confirm button not found after reopen retry")
+                relaunch_home()
+                return
         started = time.time()
         # Verify the tap actually started a resolve/player/error within
         # seconds; if the dialog just sits there, screenshot and re-tap
