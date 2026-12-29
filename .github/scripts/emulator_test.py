@@ -199,6 +199,50 @@ def setup_keyboard():
         adb("shell", "appops", "set", pkg, "READ_CONTACTS", "allow")
 
 
+RESOLVING_RE = re.compile(
+    r"Resolving|Loading from|Starting yt-dlp|Updating yt-dlp|Waiting for",
+    re.IGNORECASE,
+)
+
+
+def keyboard_shown():
+    out = adb("shell", "dumpsys", "input_method").stdout
+    return bool(re.search(r"mInputShown=true|mIsInputViewShown=true", out))
+
+
+def hide_keyboard():
+    """Back dismisses the IME first; only send it when the IME is up,
+    otherwise Back/Escape would close the URL dialog itself."""
+    if not keyboard_shown():
+        return False
+    adb("shell", "input", "keyevent", "4")
+    time.sleep(1)
+    return True
+
+
+def confirm_button(tree):
+    """The dialog title also reads 'Open url'. Pick the lowest such node,
+    preferring clickable/enabled ones: that is the confirm TextButton."""
+    cands = [n for n in nodes(tree)
+             if (n.get("text") or "").casefold() == "open url"
+             and len(bounds(n)) == 4]
+    if not cands:
+        return None
+    return max(cands, key=lambda n: (
+        n.get("clickable") == "true",
+        n.get("enabled") != "false",
+        bounds(n)[1],
+    ))
+
+
+def resolving_status(tree):
+    for n in nodes(tree):
+        t = (n.get("text") or "").strip()
+        if t and RESOLVING_RE.search(t):
+            return t
+    return None
+
+
 def screen_size():
     match = re.search(r"(\d+)x(\d+)", adb("shell", "wm", "size").stdout)
     return (int(match.group(1)), int(match.group(2))) if match else (1080, 2400)
@@ -522,7 +566,7 @@ def main():
                 return "PlayerActivity" in line
         return False
 
-    def test_source(name, url, timeout=150):
+    def test_source(name, url, timeout=150, ytdlp=True):
         adb("logcat", "-c")
         if not tap_desc("home-media", "Open url", wait=2):
             record(f"source {name}: playing", False, "Open url FAB not found")
@@ -535,41 +579,76 @@ def main():
         adb("shell", "input", "text", url)
         time.sleep(1)
         dismiss_permission_dialogs(f"source-{name}-keyboard-dialog")
-        time.sleep(1)
+        # The IME covers the dialog buttons once Recent links makes the
+        # dialog tall (run 52444393434: every yt-dlp source sat on the
+        # dialog, confirm tap landing on the keyboard). Hide it, then
+        # re-dump so button bounds are the uncovered ones.
+        hide_keyboard()
         tree = dump(f"source-{name}-dialog")
-        buttons = [n for n in nodes(tree)
-                   if (n.get("text") or "").casefold() == "open url"]
-        if not buttons:
+        # Set the mode explicitly instead of relying on auto-detection:
+        # tap the radio label, then confirm a radio reports checked.
+        mode_label = "yt-dlp" if ytdlp else "Direct link"
+        mode_node = find(tree, text=mode_label)
+        if mode_node is not None:
+            tap_node(mode_node)
+            time.sleep(1)
+            hide_keyboard()
+            tree = dump(f"source-{name}-dialog-mode")
+        checked = [n.get("bounds") for n in nodes(tree)
+                   if n.get("checked") == "true"]
+        print(f"source {name}: mode={mode_label} checked-radios={checked} "
+              f"keyboard={keyboard_shown()}", flush=True)
+
+        def tap_confirm(tag):
+            hide_keyboard()
+            t = dump(tag)
+            btn = confirm_button(t)
+            if btn is None:
+                return False
+            print(f"source {name}: confirm bounds={btn.get('bounds')} "
+                  f"clickable={btn.get('clickable')} "
+                  f"enabled={btn.get('enabled')} screen={screen_size()}",
+                  flush=True)
+            tap_node(btn)
+            return True
+
+        if not tap_confirm(f"source-{name}-dialog"):
             record(f"source {name}: playing", False, "confirm button not found")
             relaunch_home()
             return
-        tap_node(buttons[-1])
         started = time.time()
+        # Verify the tap actually started a resolve/player/error within
+        # seconds; if the dialog just sits there, screenshot and re-tap
+        # once with fresh uncovered bounds.
+        verified = False
+        for attempt in range(2):
+            for _ in range(3):
+                time.sleep(2)
+                tree = dump(f"source-{name}-confirm-check")
+                if (resolving_status(tree) or player_open()
+                        or find(tree, text="Copy full error") is not None
+                        or find(tree, text="Recent links") is None):
+                    verified = True
+                    break
+            if verified:
+                break
+            print(f"source {name}: confirm tap {attempt + 1} did not start "
+                  f"resolving; dialog still open", flush=True)
+            dump(f"source-{name}-confirm-failed")
+            if attempt == 0:
+                tap_confirm(f"source-{name}-dialog-retap")
         outcome, detail = "timeout", ""
         statuses = []
-        retapped = False
+        if not verified:
+            statuses.append("confirm tap never started resolving")
         while time.time() - started < timeout:
             time.sleep(3)
             if dismiss_permission_dialogs(f"source-{name}-wait-dialog"):
                 statuses.append("dismissed system permission dialog")
             tree = dump(f"source-{name}-wait")
-            # If a dialog swallowed the confirm tap we are still on the
-            # URL dialog with no resolving status: re-tap confirm once.
-            if (not retapped and time.time() - started > 12
-                    and not player_open()
-                    and find(tree, text="Recent links") is not None
-                    and find(tree, text="Copy full error") is None):
-                btns = [n for n in nodes(tree)
-                        if (n.get("text") or "").casefold() == "open url"]
-                if btns:
-                    tap_node(btns[-1])
-                    retapped = True
-                    statuses.append("re-tapped confirm after dialog")
-            for n in nodes(tree):
-                t = (n.get("text") or "").strip()
-                if t and ("yt-dlp" in t or "Loading" in t or "Updating" in t):
-                    if t not in statuses:
-                        statuses.append(t)
+            status = resolving_status(tree)
+            if status and status not in statuses:
+                statuses.append(status)
             if find(tree, text="Copy full error") is not None:
                 texts = [(n.get("text") or "").strip() for n in nodes(tree)]
                 detail = " | ".join(t for t in texts if t)[:400]
@@ -577,6 +656,9 @@ def main():
                 break
             if player_open():
                 outcome = "player"
+                break
+            if not verified and find(tree, text="Recent links") is not None:
+                outcome = "dialog-stuck"
                 break
         elapsed = int(time.time() - started)
         if outcome == "player":
@@ -596,10 +678,10 @@ def main():
 
     test_source("direct-mp4",
                 "https://interactive-examples.mdn.mozilla.net/media/cc0-videos/flower.mp4",
-                timeout=60)
+                timeout=60, ytdlp=False)
     test_source("hls-m3u8",
                 "https://test-streams.mux.dev/x36xhzz/x36xhzz.m3u8",
-                timeout=60)
+                timeout=60, ytdlp=False)
     test_source("youtube", "https://youtu.be/aqz-KE-bpKQ", timeout=120)
     test_source("instagram-reel",
                 "https://www.instagram.com/reel/DhgTJxnxE_f/", timeout=120)
