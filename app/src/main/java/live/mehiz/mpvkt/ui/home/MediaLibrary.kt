@@ -279,6 +279,20 @@ internal fun MediaLibrary(modifier: Modifier = Modifier) {
     }
   }
 
+  suspend fun migratePlaybackState(oldName: String, newName: String) {
+    if (oldName == newName) return
+    withContext(Dispatchers.IO) {
+      val repo = App.graph.playbackStateRepository
+      val old = repo.getVideoDataByTitle(oldName)
+      if (old != null) {
+        repo.upsert(old.copy(mediaTitle = newName))
+        repo.deleteByTitle(oldName)
+      }
+    }
+  }
+
+  var doDelete: (MediaLibraryItem) -> Unit = {}
+
   val deleteLauncher = rememberLauncherForActivityResult(
     ActivityResultContracts.StartIntentSenderForResult(),
   ) { result ->
@@ -349,7 +363,7 @@ internal fun MediaLibrary(modifier: Modifier = Modifier) {
     return true
   }
 
-  fun doDelete(item: MediaLibraryItem) {
+  doDelete = { item ->
     // Android 10 without write permission: ask once, then continue.
     if (Build.VERSION.SDK_INT == Build.VERSION_CODES.Q && !hasBroadAccess() &&
       item.filePath != null
@@ -401,17 +415,6 @@ internal fun MediaLibrary(modifier: Modifier = Modifier) {
     }
   }
 
-  suspend fun migratePlaybackState(oldName: String, newName: String) {
-    if (oldName == newName) return
-    withContext(Dispatchers.IO) {
-      val repo = App.graph.playbackStateRepository
-      val old = repo.getVideoDataByTitle(oldName)
-      if (old != null) {
-        repo.upsert(old.copy(mediaTitle = newName))
-        repo.deleteByTitle(oldName)
-      }
-    }
-  }
 
   fun doRename(item: MediaLibraryItem, newName: String) {
     scope.launch {
