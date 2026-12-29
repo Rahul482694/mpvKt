@@ -114,8 +114,7 @@ fun getTrackTitle(track: TrackNode): String {
     // Titled rows stay a clean name only ("Hindi", "English (original)",
     // "English (auto-generated)"): no language code or codec junk after it.
     hasTitle ->
-      stringResource(R.string.player_sheets_track_title_wo_lang, track.id, title)
-    hasTitle && !hasLang -> stringResource(R.string.player_sheets_track_title_wo_lang, track.id, title)
+      stringResource(R.string.player_sheets_track_title_wo_lang, track.id, title.orEmpty())
     !hasTitle && hasLang -> stringResource(
       if (track.isAudio) {
         R.string.player_sheets_chapter_title_substitute_audio
