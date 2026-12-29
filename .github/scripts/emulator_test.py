@@ -365,6 +365,9 @@ def main():
             # to cancel (example.com errors out too fast on CI).
             adb("shell", "input", "text", "https://10.255.255.1/watch")
             time.sleep(1)
+            # Unroutable IP is not a known page host, so it would open as a
+            # direct link with no resolving dialog. Force yt-dlp mode.
+            tap_text("home-url-resolve-mode", "yt-dlp", wait=1)
             tree = dump("home-url-resolve")
             buttons = [
                 n for n in nodes(tree)
@@ -377,7 +380,7 @@ def main():
                 for _ in range(10):
                     time.sleep(1)
                     tree = dump("home-url-resolving")
-                    if find(tree, text="Resolving", contains=True) is not None:
+                    if find(tree, text="yt-dlp", contains=True) is not None:
                         resolving = True
                     node = find(tree, text="Cancel")
                     if node is not None:
@@ -388,7 +391,7 @@ def main():
                         break
                 time.sleep(3)
                 tree = dump("home-url-after-cancel")
-                gone = find(tree, text="Resolving", contains=True) is None
+                gone = find(tree, text="yt-dlp", contains=True) is None
                 record(
                     "yt-dlp resolving cancellable",
                     gone and (cancelled or resolving),
@@ -410,7 +413,7 @@ def main():
     # confirm it is remembered under Recent links.
     if tap_desc("home-media", "Open url", wait=2):
         if tap_text("home-url-dialog", "URL", wait=1):
-            adb("shell", "input", "text", "https://example.com/video.mp4")
+            adb("shell", "input", "text", "https://interactive-examples.mdn.mozilla.net/media/cc0-videos/flower.mp4")
             time.sleep(2)
             tree = dump("home-url-direct")
             buttons = [
@@ -439,9 +442,90 @@ def main():
         record(
             "saved link shown in recent links",
             find(tree, text="Recent links") is not None
-            and find(tree, text="example.com/video.mp4", contains=True) is not None,
+            and find(tree, text="flower.mp4", contains=True) is not None,
         )
         tap_text("home-recent-links", "Cancel", wait=2)
+
+
+    # ---- Source playback matrix -------------------------------------------
+    # Each source: open via URL dialog, wait for player or error dialog,
+    # record outcome + on-screen error + logcat lines for that source.
+    def relaunch_home():
+        adb("shell", "am", "force-stop", PKG)
+        time.sleep(2)
+        adb("shell", "am", "start", "-n", f"{PKG}/live.mehiz.mpvkt.MainActivity")
+        time.sleep(5)
+        wait_text("home-relaunch", "Search videos")
+
+    def player_open():
+        activities = adb("shell", "dumpsys", "activity", "activities").stdout
+        return "PlayerActivity" in activities
+
+    def test_source(name, url, timeout=150):
+        adb("logcat", "-c")
+        if not tap_desc("home-media", "Open url", wait=2):
+            record(f"source {name}: playing", False, "Open url FAB not found")
+            relaunch_home()
+            return
+        if not tap_text("home-url-dialog", "URL", wait=1):
+            record(f"source {name}: playing", False, "URL field not found")
+            relaunch_home()
+            return
+        adb("shell", "input", "text", url)
+        time.sleep(2)
+        tree = dump(f"source-{name}-dialog")
+        buttons = [n for n in nodes(tree)
+                   if (n.get("text") or "").casefold() == "open url"]
+        if not buttons:
+            record(f"source {name}: playing", False, "confirm button not found")
+            relaunch_home()
+            return
+        tap_node(buttons[-1])
+        started = time.time()
+        outcome, detail = "timeout", ""
+        statuses = []
+        while time.time() - started < timeout:
+            time.sleep(3)
+            tree = dump(f"source-{name}-wait")
+            for n in nodes(tree):
+                t = (n.get("text") or "").strip()
+                if t and ("yt-dlp" in t or "Loading" in t or "Updating" in t):
+                    if t not in statuses:
+                        statuses.append(t)
+            if find(tree, text="Copy full error") is not None:
+                texts = [(n.get("text") or "").strip() for n in nodes(tree)]
+                detail = " | ".join(t for t in texts if t)[:400]
+                outcome = "error"
+                break
+            if player_open():
+                outcome = "player"
+                break
+        elapsed = int(time.time() - started)
+        if outcome == "player":
+            time.sleep(8)
+            dump(f"source-{name}-player")
+            still = player_open()
+            record(f"source {name}: playing", still,
+                   f"player opened in {elapsed}s statuses={statuses}")
+        else:
+            record(f"source {name}: playing", False,
+                   f"outcome={outcome} after {elapsed}s statuses={statuses} {detail}")
+        log = adb("logcat", "-d").stdout
+        keep = [ln for ln in log.splitlines()
+                if "mpvKt" in ln or "mpv" in ln.lower() and "error" in ln.lower()]
+        (OUT / f"source-{name}-logcat.txt").write_text("\n".join(keep[-200:]))
+        relaunch_home()
+
+    test_source("direct-mp4",
+                "https://interactive-examples.mdn.mozilla.net/media/cc0-videos/flower.mp4",
+                timeout=60)
+    test_source("hls-m3u8",
+                "https://test-streams.mux.dev/x36xhzz/x36xhzz.m3u8",
+                timeout=60)
+    test_source("youtube", "https://youtu.be/aqz-KE-bpKQ", timeout=210)
+    test_source("instagram-reel",
+                "https://www.instagram.com/reel/DhgTJxnxE_f/", timeout=210)
+    test_source("vimeo", "https://vimeo.com/76979871", timeout=210)
 
     # Pick a file (top-bar icon) -> system picker -> back.
     if tap_desc("home-media", "Pick a file", wait=3):
