@@ -429,8 +429,8 @@ internal class YtDlpResolver {
   suspend fun resolve(
     context: Context,
     url: String,
-    onStatus: (String) -> Unit = {},
     maxHeightOverride: Int? = null,
+    onStatus: (String) -> Unit = {},
   ): ResolvedStream {
     val height = maxHeightOverride ?: maxHeight(context)
     cachedStream(context, url, height)?.let { return it }
