@@ -57,6 +57,17 @@ fun SubtitlesSheet(
           },
         )
         WyzieDownloadRow(onClick = onOpenSubtitleDownload)
+        // Explicit Off: tapping the selected track also switches it off,
+        // but an Off row is clearer. -1 selects nothing in selectSubtitle
+        // handling below via the current track toggle; use id of the
+        // selected track so the existing toggle turns it off.
+        val selectedTrack = tracks.firstOrNull { (it.mainSelection ?: -1) >= 0 }
+        SubtitleTrackRow(
+          title = "Off",
+          selected = if (selectedTrack == null) 0 else -1,
+          onClick = { selectedTrack?.let { onSelect(it.id) } },
+          onLongClick = {},
+        )
       }
     },
     track = { track ->

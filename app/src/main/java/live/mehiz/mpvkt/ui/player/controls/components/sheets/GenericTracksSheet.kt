@@ -99,5 +99,16 @@ fun getTrackTitle(track: TrackNode): String {
     track.isSubtitle -> stringResource(R.string.player_sheets_chapter_title_substitute_subtitle, track.id)
     track.isAudio -> stringResource(R.string.player_sheets_chapter_title_substitute_subtitle, track.id)
     else -> "" // idk what to show tbh
-  }
+  } + trackDetail(track)
+}
+
+/** Codec / channels / sample rate, so same-language tracks differ. */
+private fun trackDetail(track: TrackNode): String {
+  val parts = listOfNotNull(
+    track.codec?.takeIf { it.isNotBlank() },
+    track.demuxChannels?.takeIf { it.isNotBlank() }
+      ?: track.demuxChannelCount?.takeIf { it > 0 }?.let { "$it ch" },
+    track.demuxSampleRate?.takeIf { it > 0 }?.let { "${it / 1000} kHz" },
+  )
+  return if (parts.isEmpty()) "" else " · " + parts.joinToString(" · ")
 }

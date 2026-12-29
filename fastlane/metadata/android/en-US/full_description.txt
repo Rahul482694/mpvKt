@@ -12,3 +12,5 @@ This fork adds: a video-only media library home (two-column grid or vertical lis
 Version 1.1.7 updates the player/playback service, network-stream and home-screen handling, yt-dlp settings, and audio/advanced preferences. The app also checks this fork's GitHub releases for in-app updates (once a day on start, or from Settings, About, Check for updates) and can download and install the correct APK.
 
 Version 1.1.8 resolves YouTube links with the NewPipe Extractor for much faster start (yt-dlp still handles other page links) and updates player controls, sheets and subtitle tracks. From 1.1.8 the app includes NewPipe Extractor (GPL-3.0).
+
+Version 1.1.9 fixes Delete so the real file is removed from storage and verified gone, with one confirmation instead of two; prompts for a newer GitHub release on every app open (Later hides it for that session only); adds in-player quality control plus direct audio/subtitle sheets; and adds background caching for network videos with the cached range shown at about 50% opacity on the seekbar (toggle and size limit in Settings, yt-dlp).

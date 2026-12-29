@@ -4,6 +4,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Audiotrack
 import androidx.compose.material.icons.filled.Bookmarks
+import androidx.compose.material.icons.filled.HighQuality
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Subtitles
 import androidx.compose.runtime.Composable
@@ -27,6 +28,8 @@ fun TopRightPlayerControls(
   // audio
   onAudioClick: () -> Unit,
   onAudioLongClick: () -> Unit,
+  // quality
+  onQualityClick: () -> Unit = {},
   // more
   onMoreClick: () -> Unit,
   onMoreLongClick: () -> Unit,
@@ -57,6 +60,10 @@ fun TopRightPlayerControls(
       Icons.Default.Audiotrack,
       onClick = onAudioClick,
       onLongClick = onAudioLongClick,
+    )
+    ControlsButton(
+      Icons.Default.HighQuality,
+      onClick = onQualityClick,
     )
     ControlsButton(
       Icons.Default.MoreVert,

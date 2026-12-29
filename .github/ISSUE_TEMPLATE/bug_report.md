@@ -32,7 +32,7 @@ If applicable, add screenshots to help explain your problem.
 **Additional info (please complete the following information):**
  - Device: [e.g. Google Pixel 6]
  - Android version: [e.g. 13]
- - App Version [e.g. v1.1.8, from Settings -> About]
+ - App Version [e.g. v1.1.9, from Settings -> About]
 
  - Source: [local file / direct link / YouTube or other page link]
  - yt-dlp version and channel (Settings -> yt-dlp), if the bug is about a link:

@@ -127,6 +127,10 @@ internal data class ResolvedStream(
   val audioUrl: String? = null,
   // Caption tracks; added to the player without being switched on.
   val subtitles: List<String> = emptyList(),
+  // Actual height of the chosen video stream, when the extractor knows it.
+  val height: Int? = null,
+  // Heights the source offers, for the in-player quality sheet.
+  val availableHeights: List<Int> = emptyList(),
 )
 
 private val DIRECT_EXTENSIONS = setOf(
@@ -180,6 +184,16 @@ private const val YTDLP_LAST_ATTEMPT = "last_update_attempt"
 internal const val YTDLP_MAX_HEIGHT = "max_height"
 internal const val YTDLP_CHANNEL = "channel"
 internal const val YTDLP_AUTO_UPDATE = "auto_update_weekly"
+internal const val BACKGROUND_CACHE = "background_cache"
+internal const val BACKGROUND_CACHE_MB = "background_cache_mb"
+
+internal fun backgroundCacheEnabled(context: Context): Boolean =
+  context.getSharedPreferences(YTDLP_PREFS, Context.MODE_PRIVATE)
+    .getBoolean(BACKGROUND_CACHE, true)
+
+internal fun backgroundCacheMb(context: Context): Int =
+  context.getSharedPreferences(YTDLP_PREFS, Context.MODE_PRIVATE)
+    .getInt(BACKGROUND_CACHE_MB, 512)
 private const val YTDLP_UPDATE_INTERVAL_MS = 7L * 24 * 60 * 60 * 1000
 private const val YTDLP_RETRY_UPDATE_MS = 6L * 60 * 60 * 1000
 
@@ -190,6 +204,11 @@ internal fun cookiesFile(context: Context) = File(context.noBackupFilesDir, "ytd
 
 internal fun maxHeight(context: Context): Int =
   context.getSharedPreferences(YTDLP_PREFS, Context.MODE_PRIVATE).getInt(YTDLP_MAX_HEIGHT, 1080)
+
+internal fun setMaxHeight(context: Context, height: Int) {
+  context.getSharedPreferences(YTDLP_PREFS, Context.MODE_PRIVATE)
+    .edit().putInt(YTDLP_MAX_HEIGHT, height).apply()
+}
 
 private const val NATIVE_TIMEOUT_MS = 25_000L
 private const val YTDLP_TIMEOUT_MS = 90_000L
@@ -268,7 +287,7 @@ private fun scheduleYtDlpUpdate(context: Context) {
 private const val RESOLVE_CACHE_KEY = "resolve_cache"
 private const val RESOLVE_CACHE_TTL_MS = 4L * 60 * 60 * 1000
 
-private fun cacheKey(context: Context, url: String) = "${maxHeight(context)}|$url"
+private fun cacheKey(height: Int, url: String) = "$height|$url"
 
 /** Signed addresses (YouTube) carry their own expiry time in seconds. */
 private fun expiryOf(streamUrl: String, now: Long): Long {
@@ -290,8 +309,8 @@ private fun writeCache(context: Context, all: JSONObject) {
     .edit().putString(RESOLVE_CACHE_KEY, all.toString()).apply()
 }
 
-private fun cachedStream(context: Context, url: String): ResolvedStream? = try {
-  val entry = readCache(context).optJSONObject(cacheKey(context, url))
+private fun cachedStream(context: Context, url: String, height: Int): ResolvedStream? = try {
+  val entry = readCache(context).optJSONObject(cacheKey(height, url))
   if (entry == null || System.currentTimeMillis() >= entry.optLong("expires")) {
     null
   } else {
@@ -305,13 +324,16 @@ private fun cachedStream(context: Context, url: String): ResolvedStream? = try {
       headers,
       entry.optString("audio").ifBlank { null },
       subs ?: emptyList(),
+      entry.optInt("height").takeIf { it > 0 },
+      entry.optJSONArray("heights")?.let { a -> (0 until a.length()).map { a.getInt(it) } }
+        ?: emptyList(),
     )
   }
 } catch (_: Exception) {
   null
 }
 
-private fun cacheStream(context: Context, url: String, resolved: ResolvedStream) {
+private fun cacheStream(context: Context, url: String, height: Int, resolved: ResolvedStream) {
   try {
     val all = readCache(context)
     val now = System.currentTimeMillis()
@@ -319,14 +341,16 @@ private fun cacheStream(context: Context, url: String, resolved: ResolvedStream)
       if (now >= (all.optJSONObject(key)?.optLong("expires") ?: 0L)) all.remove(key)
     }
     all.put(
-      cacheKey(context, url),
+      cacheKey(height, url),
       JSONObject()
         .put("expires", expiryOf(resolved.streamUrl, now))
         .put("stream", resolved.streamUrl)
         .put("title", resolved.title ?: "")
         .put("audio", resolved.audioUrl ?: "")
         .put("subs", JSONArray(resolved.subtitles))
-        .put("headers", JSONObject(resolved.headers)),
+        .put("headers", JSONObject(resolved.headers))
+        .put("height", resolved.height ?: 0)
+        .put("heights", JSONArray(resolved.availableHeights)),
     )
     writeCache(context, all)
   } catch (_: Exception) {
@@ -406,15 +430,17 @@ internal class YtDlpResolver {
     context: Context,
     url: String,
     onStatus: (String) -> Unit = {},
+    maxHeightOverride: Int? = null,
   ): ResolvedStream {
-    cachedStream(context, url)?.let { return it }
+    val height = maxHeightOverride ?: maxHeight(context)
+    cachedStream(context, url, height)?.let { return it }
 
     var nativeError: Throwable? = null
     if (YouTubeExtractor.handles(url)) {
       onStatus("Loading from YouTube…")
-      val result = resolveNative(url, maxHeight(context))
+      val result = resolveNative(url, height)
       result.getOrNull()?.let {
-        cacheStream(context, url, it)
+        cacheStream(context, url, height, it)
         return it
       }
       nativeError = result.exceptionOrNull()
@@ -423,7 +449,7 @@ internal class YtDlpResolver {
 
     onStatus("Starting yt-dlp…")
     withContext(Dispatchers.IO) { ensureYtDlp(context) }
-    var failure = ytdlpAttempt(context, url, onStatus)
+    var failure = ytdlpAttempt(context, url, height, onStatus)
     failure.getOrNull()?.let { return it }
 
     // An old extractor is the usual cause, so update once and try again.
@@ -434,7 +460,7 @@ internal class YtDlpResolver {
         withContext(Dispatchers.IO) { runCatching { updateNow(context) } }
       }
       if (updated.getOrNull() == YoutubeDL.UpdateStatus.DONE) {
-        failure = ytdlpAttempt(context, url, onStatus)
+        failure = ytdlpAttempt(context, url, height, onStatus)
         failure.getOrNull()?.let { return it }
       }
     }
@@ -457,14 +483,15 @@ internal class YtDlpResolver {
   private suspend fun ytdlpAttempt(
     context: Context,
     url: String,
+    height: Int,
     onStatus: (String) -> Unit,
   ): Result<ResolvedStream> {
     if (ytdlpMutex.isLocked) onStatus("Waiting for the yt-dlp update…")
     val result = ytdlpMutex.withLock {
       onStatus("Resolving with yt-dlp…")
-      runAttempt(context, url)
+      runAttempt(context, url, height)
     }
-    result.getOrNull()?.let { cacheStream(context, url, it) }
+    result.getOrNull()?.let { cacheStream(context, url, height, it) }
     result.exceptionOrNull()?.let { Log.w("mpvKt", "yt-dlp failed for $url", it) }
     return result
   }
@@ -472,11 +499,12 @@ internal class YtDlpResolver {
   private suspend fun runAttempt(
     context: Context,
     url: String,
+    height: Int,
   ): Result<ResolvedStream> = coroutineScope {
     val id = "mpvkt-${UUID.randomUUID()}"
     processId = id
     // runCatching inside: a killed process must not crash the parent scope.
-    val job = async(Dispatchers.IO) { runCatching { execute(context, url, id) } }
+    val job = async(Dispatchers.IO) { runCatching { execute(context, url, id, height) } }
     try {
       withTimeoutOrNull(YTDLP_TIMEOUT_MS) { job.await() }
         ?: Result.failure(ResolveTimeoutException())
@@ -492,7 +520,7 @@ internal class YtDlpResolver {
     }
   }
 
-  private fun execute(context: Context, url: String, id: String): ResolvedStream {
+  private fun execute(context: Context, url: String, id: String, height: Int): ResolvedStream {
     val request = YoutubeDLRequest(url)
       .addOption("--no-playlist")
       .addOption("--playlist-items", "1:5")
@@ -502,7 +530,7 @@ internal class YtDlpResolver {
       .addOption("-f", "bv+ba/b/bv")
       // "res" is the shorter side, so vertical videos are handled too.
       // H.264 is preferred because older phones decode it in hardware.
-      .addOption("-S", "res:${maxHeight(context)},vcodec:h264")
+      .addOption("-S", "res:$height,vcodec:h264")
       .addOption("--dump-single-json")
       // the library disables the cache unless given one; without it YouTube's
       // player script is solved again on every single video
@@ -543,12 +571,28 @@ internal class YtDlpResolver {
     cookieHeader(chosen.optString("cookies").ifBlank { info.optString("cookies") })
       ?.let { headers["Cookie"] = it }
 
+    fun streamHeight(obj: JSONObject): Int? {
+      val w = obj.optInt("width")
+      val h = obj.optInt("height")
+      return when {
+        w > 0 && h > 0 -> minOf(w, h)
+        h > 0 -> h
+        else -> null
+      }
+    }
+    val heights = formats("formats")
+      .filter { has(it, "vcodec") }
+      .mapNotNull(::streamHeight)
+      .distinct()
+      .sorted()
     return ResolvedStream(
       chosen.optString("url"),
       info.optString("title").takeIf { it.isNotBlank() },
       headers,
       audio?.optString("url"),
       captionUrls(info),
+      streamHeight(chosen),
+      heights,
     )
   }
 
@@ -591,6 +635,13 @@ internal fun playerIntent(
   resolved.audioUrl?.let { intent.putExtra(HomeScreen.EXTRA_AUDIO_URL, it) }
   if (resolved.subtitles.isNotEmpty()) {
     intent.putExtra(HomeScreen.EXTRA_CAPTION_URLS, resolved.subtitles.toTypedArray())
+  }
+  resolved.height?.let { intent.putExtra(HomeScreen.EXTRA_QUALITY_HEIGHT, it) }
+  if (resolved.availableHeights.isNotEmpty()) {
+    intent.putExtra(
+      HomeScreen.EXTRA_AVAILABLE_HEIGHTS,
+      resolved.availableHeights.toIntArray(),
+    )
   }
   if (resumeSeconds > 0) intent.putExtra("position", resumeSeconds * 1000)
   if (resolved.headers.isNotEmpty()) {

@@ -38,12 +38,15 @@ internal data class AppRelease(
   val notes: String,
   val apkUrl: String,
   val apkName: String,
+  val apkSize: Long = 0L,
 )
 
-private const val UPDATE_PREFS = "app_update"
-private const val KEY_LAST_CHECK = "last_check"
-private const val KEY_DISMISSED = "dismissed_version"
-private const val CHECK_INTERVAL_MS = 24L * 60 * 60 * 1000
+// One automatic check per process: opening the app again (new process)
+// checks again, so a release published since the last open prompts at
+// once. "Later" only hides the prompt for this session; the next app
+// open asks again while the old version is still installed.
+private var checkedThisProcess = false
+private var dismissedThisProcess: String? = null
 
 private fun versionParts(v: String): List<Int> =
   v.trim().removePrefix("v").substringBefore("-").split(".")
@@ -61,19 +64,17 @@ internal fun isNewerVersion(candidate: String, current: String): Boolean {
 }
 
 /**
- * Checks Rahul's GitHub releases for a newer mpvKt. Throttled to once a
- * day unless [force] (manual check). Returns null when up to date,
- * throttled, dismissed for that version, or on any network error.
+ * Checks Rahul's GitHub releases for a newer mpvKt on every app open
+ * (once per process; [force] is the manual check in About and always
+ * runs). Returns null when up to date, already checked/dismissed this
+ * session, or on any network error (silent when offline).
  */
 internal suspend fun checkForAppUpdate(
   context: Context,
   force: Boolean = false,
 ): AppRelease? = withContext(Dispatchers.IO) {
-  val prefs = context.getSharedPreferences(UPDATE_PREFS, Context.MODE_PRIVATE)
-  val now = System.currentTimeMillis()
-  if (!force && now - prefs.getLong(KEY_LAST_CHECK, 0L) < CHECK_INTERVAL_MS) {
-    return@withContext null
-  }
+  if (!force && checkedThisProcess) return@withContext null
+  checkedThisProcess = true
   try {
     val conn = URL(
       "https://api.github.com/repos/Rahul482694/mpvKt/releases/latest",
@@ -84,12 +85,11 @@ internal suspend fun checkForAppUpdate(
     conn.setRequestProperty("User-Agent", "mpvKt/${BuildConfig.VERSION_NAME}")
     if (conn.responseCode != 200) return@withContext null
     val json = JSONObject(conn.inputStream.bufferedReader().readText())
-    prefs.edit().putLong(KEY_LAST_CHECK, now).apply()
     val version = json.optString("tag_name").removePrefix("v")
     if (version.isBlank() || !isNewerVersion(version, BuildConfig.VERSION_NAME)) {
       return@withContext null
     }
-    if (!force && prefs.getString(KEY_DISMISSED, null) == version) {
+    if (!force && dismissedThisProcess == version) {
       return@withContext null
     }
     val abi = Build.SUPPORTED_ABIS.firstOrNull {
@@ -98,12 +98,14 @@ internal suspend fun checkForAppUpdate(
     val assets = json.optJSONArray("assets") ?: return@withContext null
     var apkUrl: String? = null
     var apkName: String? = null
+    var apkSize = 0L
     for (i in 0 until assets.length()) {
       val asset = assets.getJSONObject(i)
       val name = asset.optString("name")
       if (name.endsWith(".apk") && name.contains(abi) && !name.contains("debug")) {
         apkUrl = asset.optString("browser_download_url")
         apkName = name
+        apkSize = asset.optLong("size")
         break
       }
     }
@@ -113,6 +115,7 @@ internal suspend fun checkForAppUpdate(
       notes = json.optString("body").trim().take(1200),
       apkUrl = apkUrl,
       apkName = apkName,
+      apkSize = apkSize,
     )
   } catch (t: Throwable) {
     Log.w("mpvKt", "update check failed", t)
@@ -120,9 +123,9 @@ internal suspend fun checkForAppUpdate(
   }
 }
 
+/** "Later": hide for this session only; next app open prompts again. */
 internal fun dismissAppUpdate(context: Context, version: String) {
-  context.getSharedPreferences(UPDATE_PREFS, Context.MODE_PRIVATE)
-    .edit().putString(KEY_DISMISSED, version).apply()
+  dismissedThisProcess = version
 }
 
 private suspend fun downloadApk(
@@ -132,6 +135,14 @@ private suspend fun downloadApk(
 ): File = withContext(Dispatchers.IO) {
   val dir = File(context.cacheDir, "updates").apply { mkdirs() }
   val file = File(dir, release.apkName)
+  // Already downloaded (e.g. the user just granted install permission):
+  // reuse it instead of downloading the whole APK again.
+  if (file.exists() && file.length() > 0 &&
+    (release.apkSize <= 0 || file.length() == release.apkSize)
+  ) {
+    onProgress(100)
+    return@withContext file
+  }
   val conn = URL(release.apkUrl).openConnection() as HttpURLConnection
   conn.connectTimeout = 20_000
   conn.readTimeout = 30_000
@@ -151,6 +162,12 @@ private suspend fun downloadApk(
         if (total > 0) onProgress((done * 100 / total).toInt())
       }
     }
+  }
+  // A truncated download must never reach the installer as a corrupt APK.
+  val expected = if (release.apkSize > 0) release.apkSize else total
+  if (expected > 0 && file.length() != expected) {
+    file.delete()
+    error("download incomplete (${file.length()} of $expected bytes), try again")
   }
   file
 }

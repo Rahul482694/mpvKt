@@ -384,4 +384,7 @@ object HomeScreen : Screen {
   const val EXTRA_ORIGINAL_URL = "mpvkt_original_url"
   const val EXTRA_AUDIO_URL = "mpvkt_audio_url"
   const val EXTRA_CAPTION_URLS = "mpvkt_caption_urls"
+  const val EXTRA_QUALITY_HEIGHT = "mpvkt_quality_height"
+  const val EXTRA_AVAILABLE_HEIGHTS = "mpvkt_available_heights"
+  const val EXTRA_START_PAUSED = "mpvkt_start_paused"
 }

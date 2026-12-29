@@ -55,6 +55,8 @@ import live.mehiz.mpvkt.database.entities.CustomButtonEntity
 import live.mehiz.mpvkt.database.entities.PlaybackStateEntity
 import live.mehiz.mpvkt.ui.home.HomeScreen
 import live.mehiz.mpvkt.ui.home.NetworkHistory
+import live.mehiz.mpvkt.ui.home.backgroundCacheEnabled
+import live.mehiz.mpvkt.ui.home.backgroundCacheMb
 import live.mehiz.mpvkt.ui.home.forgetStream
 import live.mehiz.mpvkt.ui.player.controls.components.panels.toColorHexString
 import live.mehiz.mpvkt.ui.player.manager.PlayerManager
@@ -121,6 +123,13 @@ class MediaPlaybackService : MediaBrowserServiceCompat() {
 
   /** False after Android restarted the service and nothing was loaded again. */
   val hasMedia: Boolean get() = playIntent != null
+
+  /** True for http(s) streams (incl. resolved page links), not local files. */
+  val isNetworkStream: Boolean
+    get() = originalUrl != null ||
+      playIntent?.dataString?.startsWith("http") == true
+
+  val backgroundCacheOn: Boolean get() = backgroundCacheEnabled(this)
 
   private var paused: Boolean
     get() = mpv.prop["pause"] ?: true
@@ -244,7 +253,8 @@ class MediaPlaybackService : MediaBrowserServiceCompat() {
     // headers and the separate audio track must be in place before mpv opens the stream
     applyStreamOptions(intent)
     if (hasSurface) mpv.command("loadfile", path) else pendingFile = path
-    paused = false
+    // Quality switch while paused stays paused at the same position.
+    paused = intent.getBooleanExtra(HomeScreen.EXTRA_START_PAUSED, false)
     requestAudioFocus()
     mediaSession.isActive = true
   }
@@ -348,10 +358,29 @@ class MediaPlaybackService : MediaBrowserServiceCompat() {
     mpv.setOptionString("tls-verify", "yes")
     mpv.setOptionString("tls-ca-file", "${filesDir.path}/cacert.pem")
 
-    // Limit demuxer cache since the defaults are too high for mobile devices
+    // Limit RAM demuxer cache since the defaults are too high for mobile
+    // devices (A7 has 4 GB); the disk cache below does the heavy lifting.
     val cacheMegs = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) 64 else 32
     mpv.setOptionString("demuxer-max-bytes", "${cacheMegs * 1024 * 1024}")
     mpv.setOptionString("demuxer-max-back-bytes", "${cacheMegs * 1024 * 1024}")
+
+    // Background caching for network streams: keep fetching ahead while
+    // paused or backgrounded, on disk, so jumping forward inside the
+    // cached range is instant and does not re-fetch. Local files are
+    // unaffected (mpv only caches network streams on disk). The cache
+    // directory is pruned to the Settings size cap on service start;
+    // stopping/closing playback stops fetching with the service.
+    if (backgroundCacheEnabled(this)) {
+      val streamCacheDir = java.io.File(cacheDir, "mpv-stream-cache")
+      streamCacheDir.mkdirs()
+      pruneStreamCache(streamCacheDir, backgroundCacheMb(this))
+      mpv.setOptionString("cache", "yes")
+      mpv.setOptionString("cache-on-disk", "yes")
+      mpv.setOptionString("cache-dir", streamCacheDir.path)
+      mpv.setOptionString("demuxer-readahead-secs", "3600")
+      mpv.setOptionString("cache-secs", "3600")
+      mpv.setOptionString("cache-pause-initial", "no")
+    }
 
     val screenshotDir = android.os.Environment.getExternalStoragePublicDirectory(
       android.os.Environment.DIRECTORY_PICTURES,
@@ -391,6 +420,23 @@ class MediaPlaybackService : MediaBrowserServiceCompat() {
     mpv.setOptionString("audio-delay", (audioPreferences.defaultAudioDelay.get() / 1000.0).toString())
     mpv.setOptionString("audio-pitch-correction", audioPreferences.audioPitchCorrection.get().toString())
     mpv.setOptionString("volume-max", (audioPreferences.volumeBoostCap.get() + 100).toString())
+  }
+
+  /** Keeps the on-disk stream cache under [maxMb], oldest files first. */
+  private fun pruneStreamCache(dir: java.io.File, maxMb: Int) {
+    try {
+      val files = dir.walkTopDown().filter { it.isFile }
+        .sortedBy { it.lastModified() }.toList()
+      var total = files.sumOf { it.length() }
+      val cap = maxMb.toLong() * 1024 * 1024
+      for (file in files) {
+        if (total <= cap) break
+        val size = file.length()
+        if (file.delete()) total -= size
+      }
+    } catch (_: Exception) {
+      // Cache pruning is best-effort.
+    }
   }
 
   private fun setupSubtitlesOptions() {

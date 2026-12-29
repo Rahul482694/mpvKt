@@ -25,6 +25,15 @@ class TracksState(private val mpv: MPV, private val context: Context, json: Json
     trackList.mapState(scope, { persistentListOf() }) { list -> list.filter { it.isSubtitle }.toImmutableList() }
   val audio: StateFlow<ImmutableList<TrackNode>> =
     trackList.mapState(scope, { persistentListOf() }) { list -> list.filter { it.isAudio }.toImmutableList() }
+  val video: StateFlow<ImmutableList<TrackNode>> =
+    trackList.mapState(scope, { persistentListOf() }) { list ->
+      list.filter { it.isVideo && it.image != true }.toImmutableList()
+    }
+
+  /** HLS/DASH variant switch: mpv keeps position and other tracks. */
+  fun selectVideo(id: Int) {
+    mpv.prop("vid", id)
+  }
 
   /** Tap: show this subtitle instead of the current one, or switch it off. */
   fun selectSubtitle(id: Int) {

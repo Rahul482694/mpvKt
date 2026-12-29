@@ -40,6 +40,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Modifier
@@ -61,6 +62,7 @@ import `is`.xyz.mpv.Utils
 import kotlinx.collections.immutable.ImmutableList
 import kotlinx.collections.immutable.toImmutableList
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.update
 import live.mehiz.mpvkt.App
 import live.mehiz.mpvkt.R
@@ -68,6 +70,12 @@ import live.mehiz.mpvkt.preferences.preference.collectAsState
 import live.mehiz.mpvkt.preferences.preference.minusAssign
 import live.mehiz.mpvkt.preferences.preference.plusAssign
 import live.mehiz.mpvkt.ui.custombuttons.getButtons
+import live.mehiz.mpvkt.ui.home.HomeScreen
+import live.mehiz.mpvkt.ui.home.YtDlpResolver
+import live.mehiz.mpvkt.ui.home.maxHeight
+import live.mehiz.mpvkt.ui.home.needsYtDlp
+import live.mehiz.mpvkt.ui.home.playerIntent
+import live.mehiz.mpvkt.ui.home.setMaxHeight
 import live.mehiz.mpvkt.ui.player.Decoder
 import live.mehiz.mpvkt.ui.player.Panels
 import live.mehiz.mpvkt.ui.player.PlayerActivity
@@ -412,7 +420,7 @@ fun PlayerControls(viewModel: PlayerViewModel, onBackPress: () -> Unit, modifier
           SeekbarWithTimers(
             position = seekPreviewPosition ?: position.toFloat(),
             duration = duration.toFloat(),
-            readAheadValue = readAhead,
+            readAheadValue = (position + readAhead).coerceAtMost(duration.toFloat()),
             onValueChange = { seekbarDragPosition = it },
             onValueChangeFinished = {
               seekbarDragPosition?.let { viewModel.seekTo(it.roundToInt(), preciseSeeking) }
@@ -496,6 +504,7 @@ fun PlayerControls(viewModel: PlayerViewModel, onBackPress: () -> Unit, modifier
             onSubtitlesLongClick = { onOpenPanel(Panels.SubtitleSettings) },
             onAudioClick = { onOpenSheet(Sheets.AudioTracks) },
             onAudioLongClick = { onOpenPanel(Panels.AudioDelay) },
+            onQualityClick = { onOpenSheet(Sheets.Quality) },
             onMoreClick = { onOpenSheet(Sheets.More) },
             onMoreLongClick = { onOpenPanel(Panels.VideoFilters) },
           )
@@ -606,6 +615,66 @@ private fun PlayerSheetsHost(
   val mediaTitle by playerManager.playback.mediaTitle.collectAsState()
   val subtitles by playerManager.tracks.subtitles.collectAsState()
   val audioTracks by playerManager.tracks.audio.collectAsState()
+  val videoTracks by playerManager.tracks.video.collectAsState()
+  val activity = LocalActivity.current
+  val context = androidx.compose.ui.platform.LocalContext.current
+  val qualityScope = rememberCoroutineScope()
+  var qualitySwitching by remember { mutableStateOf(false) }
+  val originalUrl = activity?.intent?.getStringExtra(HomeScreen.EXTRA_ORIGINAL_URL)
+  val intentHeight = activity?.intent
+    ?.getIntExtra(HomeScreen.EXTRA_QUALITY_HEIGHT, 0)?.takeIf { it > 0 }
+  val trackHeight = videoTracks.firstOrNull { it.isSelected }?.let { track ->
+    val w = track.demuxW ?: 0
+    val h = track.demuxH ?: 0
+    when {
+      w > 0 && h > 0 -> minOf(w, h).toInt()
+      h > 0 -> h.toInt()
+      else -> null
+    }
+  }
+  val availableHeights = activity?.intent
+    ?.getIntArrayExtra(HomeScreen.EXTRA_AVAILABLE_HEIGHTS)?.toList()
+    ?.takeIf { it.isNotEmpty() }
+    ?: if (originalUrl != null && needsYtDlp(originalUrl)) {
+      listOf(144, 240, 360, 480, 720, 1080, 1440, 2160)
+    } else {
+      emptyList()
+    }
+  val isNetworkSource = originalUrl != null ||
+    activity?.intent?.dataString?.startsWith("http") == true
+  fun switchQuality(height: Int) {
+    val url = originalUrl ?: return
+    if (qualitySwitching) return
+    qualitySwitching = true
+    val positionSeconds = playerManager.playback.position.value
+    val wasPaused = playerManager.playback.paused.value
+    android.widget.Toast.makeText(
+      context, "Switching to ${height}p…", android.widget.Toast.LENGTH_SHORT,
+    ).show()
+    qualityScope.launch {
+      try {
+        val resolved = YtDlpResolver().resolve(
+          context, url, maxHeightOverride = height,
+        )
+        setMaxHeight(context, height)
+        val intent = playerIntent(context, url, resolved, positionSeconds)
+        if (wasPaused) intent.putExtra(HomeScreen.EXTRA_START_PAUSED, true)
+        // singleTask PlayerActivity: onNewIntent reloads in place,
+        // keeping the service, position and saved track choices.
+        context.startActivity(intent)
+        onOpenSheet(Sheets.None)
+      } catch (t: Throwable) {
+        android.widget.Toast.makeText(
+          context,
+          "Quality switch failed, keeping current stream: " +
+            (t.message ?: t.javaClass.simpleName),
+          android.widget.Toast.LENGTH_LONG,
+        ).show()
+      } finally {
+        qualitySwitching = false
+      }
+    }
+  }
   val sleepTimerTimeRemaining by playerManager.playback.sleepTimerRemaining.collectAsState()
   val speedPresets by playerPreferences.speedPresets.collectAsState()
   val backgroundPlayback by playerPreferences.automaticBackgroundPlayback.collectAsState()
@@ -626,6 +695,13 @@ private fun PlayerSheetsHost(
     audioTracks = audioTracks,
     onAddAudio = playerManager.tracks::addAudio,
     onSelectAudio = { playerManager.tracks.toggleAudio(it.id) },
+    qualityCurrentHeight = trackHeight ?: intentHeight ?: maxHeight(context),
+    qualityHeights = availableHeights,
+    videoTracks = videoTracks,
+    qualityIsNetwork = isNetworkSource,
+    qualitySwitching = qualitySwitching,
+    onSelectQualityHeight = ::switchQuality,
+    onSelectVideoTrack = { playerManager.tracks.selectVideo(it.id) },
     chapter = chapters.getOrNull(currentChapter),
     chapters = chapters,
     onSeekToChapter = playerManager.playback::seekToChapter,

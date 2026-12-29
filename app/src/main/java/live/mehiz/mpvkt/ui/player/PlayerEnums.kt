@@ -63,6 +63,7 @@ enum class Sheets {
   SubtitleTracks,
   SubtitleDownload,
   AudioTracks,
+  Quality,
   Chapters,
   Decoders,
   More,

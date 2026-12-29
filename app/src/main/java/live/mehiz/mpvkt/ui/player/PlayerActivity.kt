@@ -332,7 +332,17 @@ class PlayerActivity : AppCompatActivity() {
     service?.let { service ->
       service.saveState()
       if (!isFinishing) {
-        if (playerPreferences.automaticBackgroundPlayback.get()) service.enterBackground() else viewModel.pause()
+        // Background caching: a paused network video keeps fetching
+        // ahead in the foreground service (with notification) even
+        // when automatic background playback is off. Closing/stopping
+        // playback still stops it; local files are not cached.
+        if (playerPreferences.automaticBackgroundPlayback.get() ||
+          (service.isNetworkStream && service.backgroundCacheOn)
+        ) {
+          service.enterBackground()
+        } else {
+          viewModel.pause()
+        }
       }
     }
     super.onStop()

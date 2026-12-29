@@ -30,6 +30,12 @@
     updates; and the in-app update check contacts GitHub to look for a newer release of this
     fork. Downloaded subtitles are kept in the app-private files/subtitles/ folder and are
     deleted when the app is uninstalled. Local playback does not need any of these services.
+    The update check runs when the app opens. Background caching (Settings &gt; yt-dlp, on by
+    default) keeps parts of network videos you play in the app cache folder on your device,
+    up to the size limit you choose; it is not uploaded anywhere and Android may clear it.
+    Delete/rename in the media library act on the real file on your storage; the app may ask
+    for a one-time storage permission (manage-media, all-files access, or write permission on
+    older Android) so it can do that without asking for every file.
 </p>
 
 <h2>Changes to This Privacy Policy</h2>

@@ -19,6 +19,7 @@ import live.mehiz.mpvkt.ui.player.controls.components.sheets.ChaptersSheet
 import live.mehiz.mpvkt.ui.player.controls.components.sheets.DecodersSheet
 import live.mehiz.mpvkt.ui.player.controls.components.sheets.MoreSheet
 import live.mehiz.mpvkt.ui.player.controls.components.sheets.PlaybackSpeedSheet
+import live.mehiz.mpvkt.ui.player.controls.components.sheets.QualitySheet
 import live.mehiz.mpvkt.ui.player.controls.components.sheets.SubtitlesSheet
 import live.mehiz.mpvkt.ui.player.controls.components.sheets.WyzieSubtitlesSheet
 
@@ -39,6 +40,14 @@ fun PlayerSheets(
   audioTracks: ImmutableList<TrackNode>,
   onAddAudio: (Uri) -> Unit,
   onSelectAudio: (TrackNode) -> Unit,
+  // quality sheet
+  qualityCurrentHeight: Int?,
+  qualityHeights: List<Int>,
+  videoTracks: ImmutableList<TrackNode>,
+  qualityIsNetwork: Boolean,
+  qualitySwitching: Boolean,
+  onSelectQualityHeight: (Int) -> Unit,
+  onSelectVideoTrack: (TrackNode) -> Unit,
   // chapters sheet
   chapter: Segment?,
   chapters: ImmutableList<Segment>,
@@ -116,6 +125,19 @@ fun PlayerSheets(
         onAddAudioTrack = { audioPicker.launch(arrayOf("*/*")) },
         onOpenDelayPanel = { onOpenPanel(Panels.AudioDelay) },
         onDismissRequest,
+      )
+    }
+
+    Sheets.Quality -> {
+      QualitySheet(
+        currentHeight = qualityCurrentHeight,
+        heights = qualityHeights,
+        videoTracks = videoTracks,
+        isNetworkSource = qualityIsNetwork,
+        switching = qualitySwitching,
+        onSelectHeight = onSelectQualityHeight,
+        onSelectVideoTrack = onSelectVideoTrack,
+        onDismissRequest = onDismissRequest,
       )
     }
 

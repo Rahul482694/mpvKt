@@ -66,11 +66,15 @@ fun SeekbarWithTimers(
         .filter { it.start in 0f..duration }
         .let { if (it.isNotEmpty() && it[0].start != 0f) listOf(Segment("", 0f)) + it else it },
       modifier = Modifier.weight(1f),
+      // Three distinct levels: played = full solid colour with the
+      // thumb on it, cached-ahead = same colour at ~50% opacity
+      // (greyed, noticeable, never confusable with played), uncached
+      // = faint track.
       colors = SeekerDefaults.seekerColors(
         progressColor = MaterialTheme.colorScheme.primary,
         thumbColor = MaterialTheme.colorScheme.primary,
-        trackColor = MaterialTheme.colorScheme.background,
-        readAheadColor = MaterialTheme.colorScheme.inversePrimary,
+        trackColor = Color.White.copy(alpha = 0.25f),
+        readAheadColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.5f),
       ),
     )
     VideoTimer(

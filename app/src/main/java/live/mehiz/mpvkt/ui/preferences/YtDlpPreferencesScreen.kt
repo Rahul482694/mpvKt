@@ -48,6 +48,8 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
 import live.mehiz.mpvkt.presentation.Screen
+import live.mehiz.mpvkt.ui.home.BACKGROUND_CACHE
+import live.mehiz.mpvkt.ui.home.BACKGROUND_CACHE_MB
 import live.mehiz.mpvkt.ui.home.YTDLP_AUTO_UPDATE
 import live.mehiz.mpvkt.ui.home.YTDLP_CHANNEL
 import live.mehiz.mpvkt.ui.home.YTDLP_PREFS
@@ -76,6 +78,12 @@ object YtDlpPreferencesScreen : Screen {
     var result by remember { mutableStateOf<String?>(null) }
 
     var height by remember { mutableStateOf(maxHeight(context)) }
+    var backgroundCache by remember {
+      mutableStateOf(prefs.getBoolean(BACKGROUND_CACHE, true))
+    }
+    var backgroundCacheMb by remember {
+      mutableStateOf(prefs.getInt(BACKGROUND_CACHE_MB, 512))
+    }
     var hasCookies by remember { mutableStateOf(cookiesFile(context).exists()) }
     val cookiePicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
       if (uri == null) return@rememberLauncherForActivityResult
@@ -135,6 +143,48 @@ object YtDlpPreferencesScreen : Screen {
               },
               label = { Text("${value}p") },
             )
+          }
+        }
+        Row(
+          modifier = Modifier.fillMaxWidth(),
+          verticalAlignment = Alignment.CenterVertically,
+        ) {
+          Column(modifier = Modifier.weight(1f)) {
+            Text("Background caching")
+            Text(
+              "Network videos keep fetching ahead on disk while paused " +
+                "or in the background, so jumping forward inside the " +
+                "cached part (shown at half opacity on the seekbar) is " +
+                "instant. Local files are not cached. Applies from the " +
+                "next video opened.",
+              style = MaterialTheme.typography.bodySmall,
+              color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+          }
+          Switch(
+            checked = backgroundCache,
+            onCheckedChange = {
+              backgroundCache = it
+              prefs.edit().putBoolean(BACKGROUND_CACHE, it).apply()
+            },
+          )
+        }
+        if (backgroundCache) {
+          Text("Cache size limit", style = MaterialTheme.typography.titleSmall)
+          Row(
+            modifier = Modifier.horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+          ) {
+            listOf(256, 512, 1024).forEach { value ->
+              FilterChip(
+                selected = backgroundCacheMb == value,
+                onClick = {
+                  backgroundCacheMb = value
+                  prefs.edit().putInt(BACKGROUND_CACHE_MB, value).apply()
+                },
+                label = { Text("$value MB") },
+              )
+            }
           }
         }
         Text("Cookies (Instagram, X, age-restricted videos)", style = MaterialTheme.typography.titleSmall)

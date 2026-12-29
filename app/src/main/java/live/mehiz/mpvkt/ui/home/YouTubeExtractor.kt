@@ -58,14 +58,29 @@ internal object YouTubeExtractor {
       }
     }.getOrDefault(emptyList())
 
-    if (video != null && audio != null) return stream(video.content, title, audio.content, captions)
+    val heights = (extractor.videoOnlyStreams + extractor.videoStreams)
+      .filter(::playable)
+      .map(::size)
+      .filter { it > 0 }
+      .distinct()
+      .sorted()
+    if (video != null && audio != null) {
+      return stream(video.content, title, audio.content, captions, size(video), heights)
+    }
 
     val muxed = bestVideo(extractor.videoStreams.filter(::playable), maxHeight)
       ?: error("YouTube returned no playable stream")
-    return stream(muxed.content, title, null, captions)
+    return stream(muxed.content, title, null, captions, size(muxed), heights)
   }
 
-  private fun stream(address: String, title: String?, audio: String?, captions: List<String>): ResolvedStream {
+  private fun stream(
+    address: String,
+    title: String?,
+    audio: String?,
+    captions: List<String>,
+    height: Int? = null,
+    heights: List<Int> = emptyList(),
+  ): ResolvedStream {
     check(address.isNotBlank()) { "YouTube returned no playable stream" }
     // the address only works for the client it was issued to
     val headers = if (YoutubeParsingHelper.isVisionOsStreamingUrl(address)) {
@@ -73,7 +88,7 @@ internal object YouTubeExtractor {
     } else {
       emptyMap()
     }
-    return ResolvedStream(address, title, headers, audio, captions)
+    return ResolvedStream(address, title, headers, audio, captions, height, heights)
   }
 
   private fun playable(stream: Stream) =

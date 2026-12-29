@@ -10,6 +10,7 @@ import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.net.Uri
 import android.os.Build
+import android.os.Environment
 import android.provider.MediaStore
 import android.util.Size
 import androidx.activity.ComponentActivity
@@ -85,6 +86,7 @@ import live.mehiz.mpvkt.App
 import live.mehiz.mpvkt.R
 import live.mehiz.mpvkt.database.entities.PlaybackStateEntity
 import live.mehiz.mpvkt.ui.theme.spacing
+import java.io.File
 import java.lang.Long.signum
 import java.text.StringCharacterIterator
 import kotlin.math.abs
@@ -101,6 +103,10 @@ internal data class MediaLibraryItem(
   val height: Int = 0,
   val mimeType: String? = null,
   val path: String? = null,
+  // Real file on storage, when MediaStore tells us where it is. Delete and
+  // rename act on this file and verify it, not only on the MediaStore row.
+  val filePath: String? = null,
+  val ownerPackage: String? = null,
 )
 
 private enum class HomeLayout { Grid, List }
@@ -157,13 +163,19 @@ internal fun MediaLibrary(modifier: Modifier = Modifier) {
   var pendingRename by remember { mutableStateOf<Pair<MediaLibraryItem, String>?>(null) }
   var pendingDelete by remember { mutableStateOf<MediaLibraryItem?>(null) }
 
-  // True only when the MediaStore entry (and so the file) is really gone.
-  fun isGone(item: MediaLibraryItem): Boolean = try {
-    context.contentResolver.query(
-      item.uri, arrayOf(MediaStore.MediaColumns._ID), null, null, null,
-    )?.use { !it.moveToFirst() } ?: true
-  } catch (_: Exception) {
-    true
+  // True only when BOTH the MediaStore entry and the real file are gone.
+  // An error while checking means "not verified gone", never success:
+  // on Android 10 deleting the MediaStore row can leave the file behind.
+  fun isGone(item: MediaLibraryItem): Boolean {
+    val file = item.filePath?.let { File(it) }
+    if (file != null && file.exists()) return false
+    return try {
+      context.contentResolver.query(
+        item.uri, arrayOf(MediaStore.MediaColumns._ID), null, null, null,
+      )?.use { !it.moveToFirst() } ?: false
+    } catch (_: Exception) {
+      false
+    }
   }
 
   fun toast(text: String) {
@@ -172,7 +184,15 @@ internal fun MediaLibrary(modifier: Modifier = Modifier) {
 
   fun afterDelete(item: MediaLibraryItem) {
     scope.launch {
-      val gone = withContext(Dispatchers.IO) { isGone(item) }
+      // MediaStore can lag a moment behind the consent result.
+      val gone = withContext(Dispatchers.IO) {
+        var tries = 0
+        while (!isGone(item) && tries < 5) {
+          kotlinx.coroutines.delay(300)
+          tries++
+        }
+        isGone(item)
+      }
       if (gone) {
         withContext(Dispatchers.IO) {
           App.graph.playbackStateRepository.deleteByTitle(item.name)
@@ -211,6 +231,54 @@ internal fun MediaLibrary(modifier: Modifier = Modifier) {
     }
   }
 
+  // Broad access granted once, like VLC: after this, Delete needs only
+  // the app's own confirmation and no per-file Android dialog.
+  fun hasBroadAccess(): Boolean = when {
+    Build.VERSION.SDK_INT >= Build.VERSION_CODES.S ->
+      MediaStore.canManageMedia(context)
+    Build.VERSION.SDK_INT == Build.VERSION_CODES.R ->
+      Environment.isExternalStorageManager()
+    Build.VERSION.SDK_INT == Build.VERSION_CODES.Q ->
+      ContextCompat.checkSelfPermission(
+        context, Manifest.permission.WRITE_EXTERNAL_STORAGE,
+      ) == PackageManager.PERMISSION_GRANTED
+    else -> true
+  }
+
+  // True when Android will show its own consent dialog for this file, so
+  // the app must not ask a second time before it.
+  fun needsSystemConsent(item: MediaLibraryItem): Boolean {
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return false
+    if (hasBroadAccess()) return false
+    if (item.ownerPackage != null && item.ownerPackage == context.packageName) return false
+    return true
+  }
+
+  /** Deletes the real file (when its path is known) and the MediaStore row. */
+  fun deleteFileAndRow(item: MediaLibraryItem) {
+    item.filePath?.let { path ->
+      try {
+        File(path).delete()
+      } catch (_: Exception) {
+        // Consent flow / verification below decides and reports honestly.
+      }
+    }
+    try {
+      context.contentResolver.delete(item.uri, null, null)
+    } catch (_: Exception) {
+      // Already deleted by the system, or still denied; verified later.
+    }
+    // The row delete above can leave the file (Android 10); try once more
+    // now that any consent grant is in place.
+    item.filePath?.let { path ->
+      try {
+        val file = File(path)
+        if (file.exists()) file.delete()
+      } catch (_: Exception) {
+      }
+    }
+  }
+
   val deleteLauncher = rememberLauncherForActivityResult(
     ActivityResultContracts.StartIntentSenderForResult(),
   ) { result ->
@@ -218,27 +286,12 @@ internal fun MediaLibrary(modifier: Modifier = Modifier) {
     pendingDelete = null
     if (item != null) {
       if (result.resultCode == android.app.Activity.RESULT_OK) {
-        // Android 10 (RecoverableSecurityException consent) only GRANTS
-        // write permission; it does not delete anything. Android 11+
-        // createDeleteRequest deletes itself. Either way, retry the
-        // delete now that consent is granted, then verify gone. This
-        // was the "needs two Delete attempts" bug on the Galaxy A7:
-        // first flow only granted permission, second deleted instantly.
+        // Android 10 consent only GRANTS write permission; it deletes
+        // nothing. Android 11+ createDeleteRequest deletes itself.
+        // Either way finish the job here: real file + row, then verify
+        // both are gone before claiming anything was freed.
         scope.launch {
-          withContext(Dispatchers.IO) {
-            try {
-              context.contentResolver.delete(item.uri, null, null)
-            } catch (_: Exception) {
-              // Already deleted by the system (Android 11+), or still
-              // denied; afterDelete verifies which and reports honestly.
-            }
-            // MediaStore can lag a moment behind the consent result.
-            var tries = 0
-            while (!isGone(item) && tries < 5) {
-              kotlinx.coroutines.delay(300)
-              tries++
-            }
-          }
+          withContext(Dispatchers.IO) { deleteFileAndRow(item) }
           afterDelete(item)
         }
       } else {
@@ -256,59 +309,106 @@ internal fun MediaLibrary(modifier: Modifier = Modifier) {
     pendingRename = null
     if (result.resultCode == android.app.Activity.RESULT_OK && pending != null) {
       scope.launch {
-        val ok = withContext(Dispatchers.IO) { renameFile(context, pending.first, pending.second) }
+        val ok = withContext(Dispatchers.IO) {
+          renameFile(context, pending.first, pending.second)
+        }
+        if (ok) migratePlaybackState(pending.first.name, pending.second)
         toast(if (ok) "Renamed" else "Rename failed")
         refreshKey++
+      }
+    } else if (pending != null) {
+      toast("Rename cancelled")
+      refreshKey++
+    }
+  }
+  // Android 10: one-time write permission so Delete can remove the real
+  // file. Asked from the Delete tap, never at app start.
+  var pendingWriteDelete by remember { mutableStateOf<MediaLibraryItem?>(null) }
+  val writePermissionLauncher = rememberLauncherForActivityResult(
+    ActivityResultContracts.RequestPermission(),
+  ) {
+    val item = pendingWriteDelete
+    pendingWriteDelete = null
+    if (item != null) doDelete(item)
+  }
+
+  fun launchSystemDelete(item: MediaLibraryItem): Boolean {
+    val sender = try {
+      when {
+        Build.VERSION.SDK_INT >= Build.VERSION_CODES.R ->
+          MediaStore.createDeleteRequest(
+            context.contentResolver, listOf(item.uri),
+          ).intentSender
+        else -> null
+      }
+    } catch (_: Exception) {
+      null
+    } ?: return false
+    pendingDelete = item
+    deleteLauncher.launch(IntentSenderRequest.Builder(sender).build())
+    return true
+  }
+
+  fun doDelete(item: MediaLibraryItem) {
+    // Android 10 without write permission: ask once, then continue.
+    if (Build.VERSION.SDK_INT == Build.VERSION_CODES.Q && !hasBroadAccess() &&
+      item.filePath != null
+    ) {
+      pendingWriteDelete = item
+      writePermissionLauncher.launch(Manifest.permission.WRITE_EXTERNAL_STORAGE)
+      return
+    }
+    scope.launch {
+      val gone = withContext(Dispatchers.IO) {
+        try {
+          deleteFileAndRow(item)
+        } catch (_: SecurityException) {
+          // Needs the system consent dialog; handled below.
+        }
+        isGone(item)
+      }
+      if (gone) {
+        afterDelete(item)
+        return@launch
+      }
+      // Not gone yet: one system consent dialog (the only confirmation
+      // when we came straight here), then finish in its callback.
+      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+        if (!launchSystemDelete(item)) {
+          toast("Delete failed: file is still in storage")
+          refreshKey++
+        }
+      } else if (Build.VERSION.SDK_INT == Build.VERSION_CODES.Q) {
+        val sender = withContext(Dispatchers.IO) {
+          try {
+            context.contentResolver.delete(item.uri, null, null)
+            null
+          } catch (e: RecoverableSecurityException) {
+            e.userAction.actionIntent.intentSender
+          } catch (_: Exception) {
+            null
+          }
+        }
+        if (sender != null) {
+          pendingDelete = item
+          deleteLauncher.launch(IntentSenderRequest.Builder(sender).build())
+        } else {
+          afterDelete(item)
+        }
+      } else {
+        afterDelete(item)
       }
     }
   }
 
-  fun doSystemDelete(item: MediaLibraryItem) {
-    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return
-    pendingDelete = item
-    val sender = MediaStore.createDeleteRequest(context.contentResolver, listOf(item.uri)).intentSender
-    deleteLauncher.launch(IntentSenderRequest.Builder(sender).build())
-  }
-
-  fun doDelete(item: MediaLibraryItem) {
-    scope.launch {
-      try {
-        val deleted = withContext(Dispatchers.IO) {
-          context.contentResolver.delete(item.uri, null, null)
-        }
-        if (deleted > 0) {
-          afterDelete(item)
-        } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-          // No exception but nothing deleted (e.g. Files-collection
-          // URI): go through the system consent request instead of
-          // failing outright.
-          pendingDelete = item
-          val sender = MediaStore.createDeleteRequest(
-            context.contentResolver, listOf(item.uri),
-          ).intentSender
-          deleteLauncher.launch(IntentSenderRequest.Builder(sender).build())
-        } else {
-          toast("Delete failed: file is still in storage")
-          refreshKey++
-        }
-      } catch (e: SecurityException) {
-        // Android 10+ scoped storage: ask the system for permission.
-        val sender = when {
-          Build.VERSION.SDK_INT >= Build.VERSION_CODES.R ->
-            MediaStore.createDeleteRequest(context.contentResolver, listOf(item.uri)).intentSender
-          Build.VERSION.SDK_INT == Build.VERSION_CODES.Q && e is RecoverableSecurityException ->
-            e.userAction.actionIntent.intentSender
-          else -> null
-        }
-        if (sender != null) {
-          // createDeleteRequest permanently deletes (not trash/recycle bin).
-          pendingDelete = item
-          deleteLauncher.launch(IntentSenderRequest.Builder(sender).build())
-        } else {
-          toast("Delete failed: permission denied, file kept")
-        }
-      } catch (_: Exception) {
-        toast("Delete failed: file is still in storage")
+  suspend fun migratePlaybackState(oldName: String, newName: String) {
+    if (oldName == newName) return
+    withContext(Dispatchers.IO) {
+      val repo = App.graph.playbackStateRepository
+      val old = repo.getVideoDataByTitle(oldName)
+      if (old != null) {
+        repo.upsert(old.copy(mediaTitle = newName))
+        repo.deleteByTitle(oldName)
       }
     }
   }
@@ -317,6 +417,7 @@ internal fun MediaLibrary(modifier: Modifier = Modifier) {
     scope.launch {
       val ok = withContext(Dispatchers.IO) { renameFile(context, item, newName) }
       if (ok) {
+        migratePlaybackState(item.name, newName)
         toast("Renamed")
         refreshKey++
       } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
@@ -325,8 +426,30 @@ internal fun MediaLibrary(modifier: Modifier = Modifier) {
           context.contentResolver, listOf(item.uri),
         ).intentSender
         writeLauncher.launch(IntentSenderRequest.Builder(sender).build())
+      } else if (Build.VERSION.SDK_INT == Build.VERSION_CODES.Q) {
+        val sender = withContext(Dispatchers.IO) {
+          try {
+            val values = ContentValues().apply {
+              put(MediaStore.MediaColumns.DISPLAY_NAME, newName)
+            }
+            context.contentResolver.update(item.uri, values, null, null)
+            null
+          } catch (e: RecoverableSecurityException) {
+            e.userAction.actionIntent.intentSender
+          } catch (_: Exception) {
+            null
+          }
+        }
+        if (sender != null) {
+          pendingRename = item to newName
+          writeLauncher.launch(IntentSenderRequest.Builder(sender).build())
+        } else {
+          toast("Rename failed")
+          refreshKey++
+        }
       } else {
         toast("Rename failed")
+        refreshKey++
       }
     }
   }
@@ -530,6 +653,9 @@ internal fun MediaLibrary(modifier: Modifier = Modifier) {
             val intent = Intent(Intent.ACTION_SEND).apply {
               type = item.mimeType ?: "video/*"
               putExtra(Intent.EXTRA_STREAM, item.uri)
+              clipData = android.content.ClipData.newUri(
+                context.contentResolver, item.name, item.uri,
+              )
               addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
             }
             context.startActivity(Intent.createChooser(intent, item.name))
@@ -541,8 +667,31 @@ internal fun MediaLibrary(modifier: Modifier = Modifier) {
           }
           MenuOption("Delete") {
             menuItem = null
-            // Android 11 always shows its own dialog, so do not ask a second time
-            if (Build.VERSION.SDK_INT == Build.VERSION_CODES.R) doSystemDelete(item) else deleteItem = item
+            // One confirmation only: when Android will show its own
+            // consent dialog, go straight there; otherwise the app's
+            // dialog below is the only one.
+            if (needsSystemConsent(item)) doDelete(item) else deleteItem = item
+          }
+          if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && !hasBroadAccess()) {
+            MenuOption("Stop Android asking to delete") {
+              menuItem = null
+              val intent = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                Intent(
+                  android.provider.Settings.ACTION_REQUEST_MANAGE_MEDIA,
+                  Uri.parse("package:${context.packageName}"),
+                )
+              } else {
+                Intent(
+                  android.provider.Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION,
+                  Uri.parse("package:${context.packageName}"),
+                )
+              }
+              try {
+                context.startActivity(intent)
+              } catch (_: Exception) {
+                toast("Open Settings > Apps > mpvKt to allow it")
+              }
+            }
           }
         }
       },
@@ -560,7 +709,7 @@ internal fun MediaLibrary(modifier: Modifier = Modifier) {
         Text(
           listOfNotNull(
             "Name: ${item.name}",
-            item.path?.let { "Path: $it" },
+            (item.filePath ?: item.path)?.let { "Path: $it" },
             "Size: ${item.size.asHumanReadableByteCountBin()}",
             if (item.width > 0 && item.height > 0) {
               "Resolution: ${item.width} x ${item.height}"
@@ -582,26 +731,11 @@ internal fun MediaLibrary(modifier: Modifier = Modifier) {
       onDismissRequest = { deleteItem = null },
       title = { Text("Permanently delete?") },
       text = {
-        Column {
-          Text(
-            "Permanently delete ${item.name} from storage? " +
-              "This frees ${item.size.asHumanReadableByteCountBin()}, does not go to any " +
-              "recycle bin, and cannot be undone.",
-          )
-          if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && !MediaStore.canManageMedia(context)) {
-            TextButton(
-              onClick = {
-                deleteItem = null
-                context.startActivity(
-                  Intent(
-                    android.provider.Settings.ACTION_REQUEST_MANAGE_MEDIA,
-                    android.net.Uri.parse("package:${context.packageName}"),
-                  ),
-                )
-              },
-            ) { Text("Stop Android asking again") }
-          }
-        }
+        Text(
+          "Permanently delete ${item.name} from storage? " +
+            "This frees ${item.size.asHumanReadableByteCountBin()}, does not go to any " +
+            "recycle bin, and cannot be undone.",
+        )
       },
       confirmButton = {
         TextButton(onClick = { deleteItem = null; doDelete(item) }) { Text("Delete") }
@@ -674,15 +808,62 @@ private fun MenuOption(text: String, onClick: () -> Unit) {
   )
 }
 
-private fun renameFile(context: Context, item: MediaLibraryItem, newName: String): Boolean =
-  try {
+/**
+ * Renames the real file when its path is known and verifies the new file
+ * exists and the old one is gone; only then updates MediaStore. Falls
+ * back to a MediaStore display-name update (verified by reading it back)
+ * when the path is unknown or not writable yet (consent flow retries).
+ */
+private fun renameFile(context: Context, item: MediaLibraryItem, rawNewName: String): Boolean {
+  val cleaned = rawNewName.trim().replace("/", "_").replace("\\", "_")
+  if (cleaned.isBlank()) return false
+  val oldExt = item.name.substringAfterLast('.', "")
+  val newName = if (cleaned.contains('.') || oldExt.isBlank()) cleaned else "$cleaned.$oldExt"
+  val oldFile = item.filePath?.let { File(it) }
+  if (oldFile != null && oldFile.exists()) {
+    val newFile = File(oldFile.parentFile, newName)
+    if (newFile.exists() && newFile.absolutePath != oldFile.absolutePath) return false
+    val renamed = try {
+      oldFile.renameTo(newFile)
+    } catch (_: Exception) {
+      false
+    }
+    if (renamed && newFile.exists() && !oldFile.exists()) {
+      // Point MediaStore at the renamed file and rescan it.
+      try {
+        val values = ContentValues().apply {
+          put(MediaStore.MediaColumns.DISPLAY_NAME, newName)
+        }
+        context.contentResolver.update(item.uri, values, null, null)
+      } catch (_: Exception) {
+      }
+      android.media.MediaScannerConnection.scanFile(
+        context, arrayOf(newFile.absolutePath), null, null,
+      )
+      return true
+    }
+    // Real rename failed (permission): let the consent flow retry, do
+    // not pretend a display-name-only change renamed the file.
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) return false
+  }
+  return try {
     val values = ContentValues().apply {
       put(MediaStore.MediaColumns.DISPLAY_NAME, newName)
     }
-    context.contentResolver.update(item.uri, values, null, null) > 0
+    if (context.contentResolver.update(item.uri, values, null, null) <= 0) {
+      false
+    } else {
+      // Verify the name really changed before claiming success.
+      context.contentResolver.query(
+        item.uri, arrayOf(MediaStore.MediaColumns.DISPLAY_NAME), null, null, null,
+      )?.use { cursor ->
+        cursor.moveToFirst() && cursor.getString(0) == newName
+      } ?: false
+    }
   } catch (_: Exception) {
     false
   }
+}
 
 // Plain thin progress bar. Material3 LinearProgressIndicator draws a
 // stop-indicator dot at the end of the track, which Rahul did not want.
@@ -961,9 +1142,12 @@ private fun formatDuration(durationMs: Long): String {
 internal fun queryMediaLibrary(context: Context): List<MediaLibraryItem> {
   // Video files only, all types MediaStore knows. The Files collection also
   // catches video mime types that never made it into the Video collection;
-  // de-duplicate by name + size so nothing shows twice.
+  // de-duplicate by real path (or MediaStore id) so the same file does not
+  // show twice, while a second copy with the same name+size still shows.
   val items = queryCollection(context, MediaStore.Video.Media.EXTERNAL_CONTENT_URI).toMutableList()
-  val seen = items.mapTo(mutableSetOf()) { it.name to it.size }
+  fun keyOf(item: MediaLibraryItem) =
+    item.filePath ?: item.uri.lastPathSegment?.let { "id:$it" } ?: item.uri.toString()
+  val seen = items.mapTo(mutableSetOf()) { keyOf(it) }
   val extra = try {
     queryCollection(
       context,
@@ -974,7 +1158,7 @@ internal fun queryMediaLibrary(context: Context): List<MediaLibraryItem> {
   } catch (_: Exception) {
     emptyList()
   }
-  items += extra.filter { seen.add(it.name to it.size) }
+  items += extra.filter { seen.add(keyOf(it)) }
   return items.sortedByDescending { it.dateModified }
 }
 
@@ -999,6 +1183,13 @@ private fun queryCollection(
   if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
     projection += MediaStore.MediaColumns.RELATIVE_PATH
   }
+  // Real path + owner: delete/rename act on the file itself and know
+  // whether Android will ask for consent. DATA is deprecated but still
+  // returned for media; RELATIVE_PATH is the fallback below.
+  projection += MediaStore.MediaColumns.DATA
+  if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+    projection += MediaStore.MediaColumns.OWNER_PACKAGE_NAME
+  }
   val items = mutableListOf<MediaLibraryItem>()
   context.contentResolver.query(
     collection,
@@ -1020,6 +1211,12 @@ private fun queryCollection(
     } else {
       -1
     }
+    val dataColumn = cursor.getColumnIndex(MediaStore.MediaColumns.DATA)
+    val ownerColumn = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+      cursor.getColumnIndex(MediaStore.MediaColumns.OWNER_PACKAGE_NAME)
+    } else {
+      -1
+    }
     while (cursor.moveToNext()) {
       val name = cursor.getString(nameColumn) ?: continue
       items += MediaLibraryItem(
@@ -1037,6 +1234,26 @@ private fun queryCollection(
         height = if (heightColumn >= 0 && !cursor.isNull(heightColumn)) cursor.getInt(heightColumn) else 0,
         mimeType = if (mimeColumn >= 0) cursor.getString(mimeColumn) else null,
         path = if (pathColumn >= 0) cursor.getString(pathColumn) else null,
+        filePath = run {
+          val data = if (dataColumn >= 0 && !cursor.isNull(dataColumn)) {
+            cursor.getString(dataColumn)?.takeIf { it.isNotBlank() }
+          } else {
+            null
+          }
+          val relative = if (pathColumn >= 0) cursor.getString(pathColumn) else null
+          data ?: relative?.takeIf { it.isNotBlank() }?.let {
+            // Primary volume only; SD-card files keep their DATA path above.
+            File(
+              Environment.getExternalStorageDirectory(),
+              it.trim('/') + "/" + name,
+            ).absolutePath
+          }
+        },
+        ownerPackage = if (ownerColumn >= 0 && !cursor.isNull(ownerColumn)) {
+          cursor.getString(ownerColumn)
+        } else {
+          null
+        },
       )
     }
   }
