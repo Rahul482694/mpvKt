@@ -368,6 +368,46 @@ internal fun MediaLibrary(modifier: Modifier = Modifier) {
     return null
   }
 
+  /**
+   * Consent IntentSender from a delete/update failure, or null.
+   *
+   * v1.1.11 log (Galaxy A7, Android 10): MediaStore threw an exception
+   * whose simple name is RecoverableSecurityException, yet the typed
+   * `is RecoverableSecurityException` check in recoverableFrom did not
+   * match it, so the sender was never extracted, the Allow dialog never
+   * launched, and verify timed out 5 s later with the file untouched.
+   * Whatever the class-identity mismatch on that build/device, do not
+   * rely on the typed check alone: also match by class name anywhere in
+   * the cause chain and pull getUserAction().getActionIntent()
+   * .getIntentSender() reflectively.
+   */
+  fun consentSenderFrom(e: Throwable, item: MediaLibraryItem?): android.content.IntentSender? {
+    recoverableFrom(e)?.let { return it.userAction.actionIntent.intentSender }
+    var cause: Throwable? = e
+    while (cause != null) {
+      if (cause.javaClass.name.endsWith("RecoverableSecurityException")) {
+        deleteLog(
+          "consent-extract", item,
+          "typed check missed ${cause.javaClass.name}; trying reflection",
+        )
+        return try {
+          val userAction = cause.javaClass.getMethod("getUserAction").invoke(cause)
+          val actionIntent = userAction.javaClass.getMethod("getActionIntent").invoke(userAction)
+          actionIntent.javaClass.getMethod("getIntentSender").invoke(actionIntent)
+            as? android.content.IntentSender
+        } catch (re: Exception) {
+          deleteLog(
+            "consent-extract", item,
+            "reflection failed ${re.javaClass.simpleName}:${re.message}",
+          )
+          null
+        }
+      }
+      cause = cause.cause
+    }
+    return null
+  }
+
   suspend fun migratePlaybackState(oldName: String, newName: String) {
     if (oldName == newName) return
     withContext(Dispatchers.IO) {
@@ -416,6 +456,24 @@ internal fun MediaLibrary(modifier: Modifier = Modifier) {
       refreshKey++
     }
   }
+  // Launch Android's consent dialog. Verify runs ONLY from the result
+  // callback above (or if the launch itself throws), never on a timer
+  // while the dialog should be showing.
+  fun launchConsent(item: MediaLibraryItem, sender: android.content.IntentSender, stage: String) {
+    setPendingDelete(item)
+    deleteLog("consent-launch", item, "from=$stage")
+    try {
+      deleteLauncher.launch(IntentSenderRequest.Builder(sender).build())
+    } catch (e: Exception) {
+      deleteLog(
+        "consent-launch", item,
+        "launch failed ${e.javaClass.simpleName}:${e.message}",
+      )
+      setPendingDelete(null)
+      afterDelete(item, "stage=consent-launch error=${e.javaClass.simpleName}:${e.message}")
+    }
+  }
+
   // Android 10 raw-file cleanup needs WRITE_EXTERNAL_STORAGE (declared
   // maxSdk 29 but previously never requested): without it the row can
   // go while File.delete silently fails and the file stays orphaned.
@@ -492,19 +550,20 @@ internal fun MediaLibrary(modifier: Modifier = Modifier) {
           // rows == 0 with the file/row still present is a failure,
           // NOT "no consent needed": afterDelete reports it as such.
         } catch (e: Exception) {
-          val rse = recoverableFrom(e)
-          if (rse != null) {
-            sender = rse.userAction.actionIntent.intentSender
-            deleteLog("consent-attempt", item, "rse via ${e.javaClass.simpleName}")
+          sender = consentSenderFrom(e, item)
+          if (sender != null) {
+            deleteLog(
+              "consent-attempt", item,
+              "consent sender via ${e.javaClass.name}",
+            )
           } else {
-            diag = "stage=consent-attempt error=${e.javaClass.simpleName}:${e.message}"
+            diag = "stage=consent-attempt error=${e.javaClass.name}:${e.message}"
             deleteLog("consent-attempt", item, diag)
           }
         }
       }
       if (sender != null) {
-        setPendingDelete(item)
-        deleteLauncher.launch(IntentSenderRequest.Builder(sender!!).build())
+        launchConsent(item, sender!!, "consent-attempt")
       } else {
         afterDelete(item, diag)
       }
@@ -526,10 +585,15 @@ internal fun MediaLibrary(modifier: Modifier = Modifier) {
           context, Manifest.permission.WRITE_EXTERNAL_STORAGE,
         ) != PackageManager.PERMISSION_GRANTED
       ) {
+        // v1.1.11 log had no write-permission stage at all: permission
+        // was already granted, so this branch never ran and nothing
+        // logged it. Log both paths from now on.
+        deleteLog("write-permission", item, "requesting")
         setPendingDelete(item)
         writePendingUri = item.uri.toString()
         writePermissionLauncher.launch(Manifest.permission.WRITE_EXTERNAL_STORAGE)
       } else {
+        deleteLog("write-permission", item, "already granted")
         startQDelete(item)
       }
       return@delete
@@ -544,21 +608,16 @@ internal fun MediaLibrary(modifier: Modifier = Modifier) {
         try {
           diag = deleteFileAndRow(item, "direct")
         } catch (e: Exception) {
-          val rse = recoverableFrom(e)
-          if (rse != null) {
-            sender = rse.userAction.actionIntent.intentSender
-          } else {
-            diag = "stage=direct error=${e.javaClass.simpleName}:${e.message}"
+          sender = consentSenderFrom(e, item)
+          if (sender == null) {
+            diag = "stage=direct error=${e.javaClass.name}:${e.message}"
           }
         }
         isGone(item)
       }
       when {
         gone -> afterDelete(item, diag)
-        sender != null -> {
-          setPendingDelete(item)
-          deleteLauncher.launch(IntentSenderRequest.Builder(sender!!).build())
-        }
+        sender != null -> launchConsent(item, sender!!, "direct")
         Build.VERSION.SDK_INT >= Build.VERSION_CODES.R &&
           launchSystemDelete(item) -> Unit
         else -> afterDelete(item, diag)
@@ -587,10 +646,8 @@ internal fun MediaLibrary(modifier: Modifier = Modifier) {
             }
             context.contentResolver.update(item.uri, values, null, null)
             null
-          } catch (e: RecoverableSecurityException) {
-            e.userAction.actionIntent.intentSender
-          } catch (_: Exception) {
-            null
+          } catch (e: Exception) {
+            consentSenderFrom(e, item)
           }
         }
         if (sender != null) {
