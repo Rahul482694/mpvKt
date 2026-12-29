@@ -155,6 +155,50 @@ def back(wait=2):
     time.sleep(wait)
 
 
+# Android Keyboard (AOSP) asks for contacts permission the first time text
+# is typed, and that system dialog sits over the app swallowing taps (it
+# blocked every yt-dlp source after YouTube in run 52435970851). Dismiss
+# permission dialogs in a loop: denying one can raise the next.
+DENY_LABELS = ("DON'T ALLOW", "DON’T ALLOW", "Don't allow", "Don’t allow",
+               "Deny", "DENY", "No thanks")
+
+
+def dismiss_permission_dialogs(name="permission-dismiss", rounds=6):
+    """Tap DON'T ALLOW on any system permission dialog; return count."""
+    dismissed = 0
+    for _ in range(rounds):
+        tree = dump(name)
+        texts = [(n.get("text") or "") for n in nodes(tree)]
+        is_permission = any(
+            "to access your" in t.casefold() or "allow" in t.casefold()
+            and "?" in t for t in texts
+        ) or any(
+            (n.get("package") or "") == "com.android.permissioncontroller"
+            for n in nodes(tree)
+        )
+        if not is_permission:
+            break
+        node = None
+        for label in DENY_LABELS:
+            node = find(tree, text=label)
+            if node is not None:
+                break
+        if node is None:
+            break
+        tap_node(node)
+        dismissed += 1
+        time.sleep(2)
+    return dismissed
+
+
+def setup_keyboard():
+    """Pre-empt the AOSP keyboard contacts prompt in the emulator only."""
+    for pkg in ("com.android.inputmethod.latin",
+                "com.google.android.inputmethod.latin"):
+        adb("shell", "pm", "grant", pkg, "android.permission.READ_CONTACTS")
+        adb("shell", "appops", "set", pkg, "READ_CONTACTS", "allow")
+
+
 def screen_size():
     match = re.search(r"(\d+)x(\d+)", adb("shell", "wm", "size").stdout)
     return (int(match.group(1)), int(match.group(2))) if match else (1080, 2400)
@@ -196,6 +240,7 @@ def small_top_clickables(tree):
 
 
 def main():
+    setup_keyboard()
     scan_media()
     adb("shell", "am", "start", "-n", f"{PKG}/live.mehiz.mpvkt.MainActivity")
     time.sleep(8)
@@ -336,7 +381,9 @@ def main():
     # Search filters the grid.
     if tap_text("home-media", "Search videos", wait=1):
         adb("shell", "input", "text", "sample-video")
-        time.sleep(2)
+        time.sleep(1)
+        dismiss_permission_dialogs("search-keyboard-dialog")
+        time.sleep(1)
         tree = dump("home-search")
         record(
             "search filters grid",
@@ -353,7 +400,9 @@ def main():
         check_text("home-url-dialog", "URL")
         if tap_text("home-url-dialog", "URL", wait=1):
             adb("shell", "input", "text", "notaurl")
-            time.sleep(2)
+            time.sleep(1)
+            dismiss_permission_dialogs("invalid-keyboard-dialog")
+            time.sleep(1)
             check_text("home-url-invalid", "Invalid protocol")
         tap_text("home-url-dialog", "Cancel", wait=2)
 
@@ -365,6 +414,7 @@ def main():
             # to cancel (example.com errors out too fast on CI).
             adb("shell", "input", "text", "https://10.255.255.1/watch")
             time.sleep(1)
+            dismiss_permission_dialogs("cancel-keyboard-dialog")
             # Unroutable IP is not a known page host, so it would open as a
             # direct link with no resolving dialog. Force yt-dlp mode.
             tap_text("home-url-resolve-mode", "yt-dlp", wait=1)
@@ -414,7 +464,9 @@ def main():
     if tap_desc("home-media", "Open url", wait=2):
         if tap_text("home-url-dialog", "URL", wait=1):
             adb("shell", "input", "text", "https://interactive-examples.mdn.mozilla.net/media/cc0-videos/flower.mp4")
-            time.sleep(2)
+            time.sleep(1)
+            dismiss_permission_dialogs("direct-keyboard-dialog")
+            time.sleep(1)
             tree = dump("home-url-direct")
             buttons = [
                 n for n in nodes(tree)
@@ -481,7 +533,9 @@ def main():
             relaunch_home()
             return
         adb("shell", "input", "text", url)
-        time.sleep(2)
+        time.sleep(1)
+        dismiss_permission_dialogs(f"source-{name}-keyboard-dialog")
+        time.sleep(1)
         tree = dump(f"source-{name}-dialog")
         buttons = [n for n in nodes(tree)
                    if (n.get("text") or "").casefold() == "open url"]
@@ -493,9 +547,24 @@ def main():
         started = time.time()
         outcome, detail = "timeout", ""
         statuses = []
+        retapped = False
         while time.time() - started < timeout:
             time.sleep(3)
+            if dismiss_permission_dialogs(f"source-{name}-wait-dialog"):
+                statuses.append("dismissed system permission dialog")
             tree = dump(f"source-{name}-wait")
+            # If a dialog swallowed the confirm tap we are still on the
+            # URL dialog with no resolving status: re-tap confirm once.
+            if (not retapped and time.time() - started > 12
+                    and not player_open()
+                    and find(tree, text="Recent links") is not None
+                    and find(tree, text="Copy full error") is None):
+                btns = [n for n in nodes(tree)
+                        if (n.get("text") or "").casefold() == "open url"]
+                if btns:
+                    tap_node(btns[-1])
+                    retapped = True
+                    statuses.append("re-tapped confirm after dialog")
             for n in nodes(tree):
                 t = (n.get("text") or "").strip()
                 if t and ("yt-dlp" in t or "Loading" in t or "Updating" in t):
@@ -531,17 +600,17 @@ def main():
     test_source("hls-m3u8",
                 "https://test-streams.mux.dev/x36xhzz/x36xhzz.m3u8",
                 timeout=60)
-    test_source("youtube", "https://youtu.be/aqz-KE-bpKQ", timeout=210)
+    test_source("youtube", "https://youtu.be/aqz-KE-bpKQ", timeout=120)
     test_source("instagram-reel",
-                "https://www.instagram.com/reel/DhgTJxnxE_f/", timeout=210)
-    test_source("vimeo", "https://vimeo.com/76979871", timeout=210)
-    test_source("x-twitter", "https://x.com/playstrumpcard/status/1695424220702888009", timeout=210)
-    test_source("tiktok", "https://www.tiktok.com/@capcut/video/7174496839784221953", timeout=210)
-    test_source("facebook-reel", "https://www.facebook.com/reel/2282986745765292/", timeout=210)
-    test_source("reddit", "https://www.reddit.com/r/funny/comments/d8qo81/baby_crocodiles_sound_like_theyre_shooting_laser/", timeout=210)
-    test_source("dailymotion", "https://www.dailymotion.com/video/x7u5cn9", timeout=210)
-    test_source("soundcloud", "https://soundcloud.com/kehlanimusic/lights-on-feat-big-sean", timeout=210)
-    test_source("bilibili", "https://www.bilibili.com/video/BV1wW411w7Nt/", timeout=210)
+                "https://www.instagram.com/reel/DhgTJxnxE_f/", timeout=120)
+    test_source("vimeo", "https://vimeo.com/76979871", timeout=120)
+    test_source("x-twitter", "https://x.com/playstrumpcard/status/1695424220702888009", timeout=120)
+    test_source("tiktok", "https://www.tiktok.com/@capcut/video/7174496839784221953", timeout=120)
+    test_source("facebook-reel", "https://www.facebook.com/reel/2282986745765292/", timeout=120)
+    test_source("reddit", "https://www.reddit.com/r/funny/comments/d8qo81/baby_crocodiles_sound_like_theyre_shooting_laser/", timeout=120)
+    test_source("dailymotion", "https://www.dailymotion.com/video/x7u5cn9", timeout=120)
+    test_source("soundcloud", "https://soundcloud.com/kehlanimusic/lights-on-feat-big-sean", timeout=120)
+    test_source("bilibili", "https://www.bilibili.com/video/BV1wW411w7Nt/", timeout=120)
     test_source("twitch-vod", "https://www.twitch.tv/riotgames/clip/UgliestYawningWatermelonWOOP-UU344w2Xu3zVswdG", timeout=120)
 
     # Pick a file (top-bar icon) -> system picker -> back.
