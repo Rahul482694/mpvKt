@@ -28,7 +28,9 @@ fun TopRightPlayerControls(
   // audio
   onAudioClick: () -> Unit,
   onAudioLongClick: () -> Unit,
-  // quality
+  // quality: only for yt-dlp-resolved streams with selectable heights.
+  // Local files and direct links behave like local media: no button.
+  isQualityVisible: Boolean = false,
   onQualityClick: () -> Unit = {},
   // more
   onMoreClick: () -> Unit,
@@ -64,11 +66,13 @@ fun TopRightPlayerControls(
       onClick = onAudioClick,
       onLongClick = onAudioLongClick,
     )
-    ControlsButton(
-      Icons.Default.HighQuality,
-      title = "Video quality",
-      onClick = onQualityClick,
-    )
+    if (isQualityVisible) {
+      ControlsButton(
+        Icons.Default.HighQuality,
+        title = "Video quality",
+        onClick = onQualityClick,
+      )
+    }
     ControlsButton(
       Icons.Default.MoreVert,
       title = "More",

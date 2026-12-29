@@ -494,6 +494,17 @@ fun PlayerControls(viewModel: PlayerViewModel, onBackPress: () -> Unit, modifier
           },
         ) {
           val showChaptersButton by playerPreferences.showChaptersButton.collectAsState()
+          // HQ only for yt-dlp content: a resolved page link (original
+          // URL extra) with selectable heights. Local files and direct
+          // links have no original-URL extra, so no button there.
+          val topActivity = LocalActivity.current
+          val originalUrl = topActivity?.intent
+            ?.getStringExtra(HomeScreen.EXTRA_ORIGINAL_URL)
+          val hasHeights = topActivity?.intent
+            ?.getIntArrayExtra(HomeScreen.EXTRA_AVAILABLE_HEIGHTS)
+            ?.isNotEmpty() == true
+          val isQualityVisible = originalUrl != null &&
+            (hasHeights || needsYtDlp(originalUrl))
           TopRightPlayerControls(
             decoder = decoder,
             onDecoderClick = playerManager.video::cycleDecoder,
@@ -504,6 +515,7 @@ fun PlayerControls(viewModel: PlayerViewModel, onBackPress: () -> Unit, modifier
             onSubtitlesLongClick = { onOpenPanel(Panels.SubtitleSettings) },
             onAudioClick = { onOpenSheet(Sheets.AudioTracks) },
             onAudioLongClick = { onOpenPanel(Panels.AudioDelay) },
+            isQualityVisible = isQualityVisible,
             onQualityClick = { onOpenSheet(Sheets.Quality) },
             onMoreClick = { onOpenSheet(Sheets.More) },
             onMoreLongClick = { onOpenPanel(Panels.VideoFilters) },

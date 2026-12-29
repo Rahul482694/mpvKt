@@ -300,10 +300,13 @@ internal fun MediaLibrary(modifier: Modifier = Modifier) {
   // Broad access granted once, like VLC: after this, Delete needs only
   // the app's own confirmation and no per-file Android dialog.
   fun hasBroadAccess(): Boolean = when {
-    Build.VERSION.SDK_INT >= Build.VERSION_CODES.S ->
-      MediaStore.canManageMedia(context)
-    Build.VERSION.SDK_INT == Build.VERSION_CODES.R ->
-      Environment.isExternalStorageManager()
+    // VLC-style all-files access, if the user opted in (Android 11+),
+    // or MANAGE_MEDIA on Android 12+. Either one makes Delete/Rename
+    // silent apart from the app's own confirmation.
+    Build.VERSION.SDK_INT >= Build.VERSION_CODES.R ->
+      Environment.isExternalStorageManager() ||
+        (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
+          MediaStore.canManageMedia(context))
     // Android 10: WRITE_EXTERNAL_STORAGE does NOT bypass the per-file
     // consent dialog for other apps' media under scoped storage (and
     // asking for it first only adds a second dialog), so it never
@@ -333,24 +336,40 @@ internal fun MediaLibrary(modifier: Modifier = Modifier) {
     val fileBefore = file?.exists()
     var rows = -1
     var error = ""
-    // Real file first while we still know where it is: deleting the row
-    // first can orphan the file with no consent route left to reach it.
     var fileDeleted: Boolean? = null
-    if (file != null && fileBefore == true) {
-      fileDeleted = try {
-        file.delete()
-      } catch (e: Exception) {
-        error = "file:${e.javaClass.simpleName}:${e.message}"
-        false
+    fun deleteRealFile() {
+      if (file != null && file.exists()) {
+        fileDeleted = try {
+          file.delete()
+        } catch (e: Exception) {
+          error = (error + " file:${e.javaClass.simpleName}:${e.message}").trim()
+          false
+        }
       }
     }
-    try {
-      rows = context.contentResolver.delete(normalizedUri(item), null, null)
-    } catch (e: RecoverableSecurityException) {
-      deleteLog(stage, item, "rows=$rows fileBefore=$fileBefore fileDeleted=$fileDeleted rse")
-      throw e
-    } catch (e: Exception) {
-      error = (error + " row:${e.javaClass.simpleName}:${e.message}").trim()
+    fun deleteRow() {
+      try {
+        rows = context.contentResolver.delete(normalizedUri(item), null, null)
+      } catch (e: RecoverableSecurityException) {
+        deleteLog(stage, item, "rows=$rows fileBefore=$fileBefore fileDeleted=$fileDeleted rse")
+        throw e
+      } catch (e: Exception) {
+        error = (error + " row:${e.javaClass.simpleName}:${e.message}").trim()
+      }
+    }
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R &&
+      Environment.isExternalStorageManager()
+    ) {
+      // All-files access granted (VLC's model): MediaStore row first,
+      // then the real file if it remains, then verify the actual file.
+      deleteRow()
+      deleteRealFile()
+    } else {
+      // Otherwise real file first while we still know where it is:
+      // deleting the row first can orphan the file with no consent
+      // route left to reach it (the Android 10 failure mode).
+      deleteRealFile()
+      deleteRow()
     }
     val diag = "stage=$stage rows=$rows fileBefore=$fileBefore " +
       "fileDeleted=$fileDeleted fileAfter=${file?.exists()}" +
@@ -894,22 +913,21 @@ internal fun MediaLibrary(modifier: Modifier = Modifier) {
               deleteItem = item
             }
           }
-          if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && !hasBroadAccess()) {
-            MenuOption("Stop Android asking to delete") {
+          if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R &&
+            !Environment.isExternalStorageManager()
+          ) {
+            // Optional, like VLC: one switch in Android Settings, then
+            // Delete/Rename stop asking per file. Never forced.
+            MenuOption("Allow all-files access (optional, like VLC)") {
               menuItem = null
-              val intent = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                Intent(
-                  android.provider.Settings.ACTION_REQUEST_MANAGE_MEDIA,
-                  Uri.parse("package:${context.packageName}"),
-                )
-              } else {
-                Intent(
-                  android.provider.Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION,
-                  Uri.parse("package:${context.packageName}"),
-                )
-              }
               try {
-                context.startActivity(intent)
+                context.startActivity(
+                  Intent(
+                    android.provider.Settings
+                      .ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION,
+                    Uri.parse("package:${context.packageName}"),
+                  ),
+                )
               } catch (_: Exception) {
                 toast("Open Settings > Apps > mpvKt to allow it")
               }

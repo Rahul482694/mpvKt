@@ -20,11 +20,12 @@
         android:name="android.permission.WRITE_EXTERNAL_STORAGE"
         android:maxSdkVersion="29"
         tools:ignore="ScopedStorage,ProtectedPermissions" />
-    <!-- Android 11 only: one-time all-files access so Delete needs no per-file system dialog.
-         Android 12+ uses MANAGE_MEDIA above instead. -->
+    <!-- Optional, VLC-style all-files access (Android 11+): only if the user
+         turns it on in Settings, Delete/Rename need no per-file Android
+         dialog. Never requested on launch. Does not exist on Android 10,
+         which keeps the per-file consent flow. -->
     <uses-permission
         android:name="android.permission.MANAGE_EXTERNAL_STORAGE"
-        android:maxSdkVersion="30"
         tools:ignore="ScopedStorage,ProtectedPermissions" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />

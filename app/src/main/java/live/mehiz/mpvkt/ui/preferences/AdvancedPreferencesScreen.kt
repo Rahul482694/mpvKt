@@ -2,6 +2,7 @@ package live.mehiz.mpvkt.ui.preferences
 
 import android.content.Intent
 import android.net.Uri
+import android.os.Build
 import android.os.Environment
 import android.widget.Toast
 import androidx.activity.compose.LocalActivity
@@ -223,6 +224,43 @@ object AdvancedPreferencesScreen : Screen {
               }
             },
           )
+          if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            // Optional, VLC-style: all-files access so Delete/Rename
+            // need no per-file Android dialog. Off unless the user
+            // turns it on here; never requested on launch. Android 10
+            // has no such permission and keeps per-file consent.
+            val allFiles = Environment.isExternalStorageManager()
+            Preference(
+              title = { Text("All-files access (optional, like VLC)") },
+              summary = {
+                Text(
+                  if (allFiles) {
+                    "On: Delete and Rename work without Android asking per file."
+                  } else {
+                    "Off: Android asks before deleting or renaming other apps' files. " +
+                      "Tap to allow in Android Settings."
+                  },
+                )
+              },
+              onClick = {
+                try {
+                  context.startActivity(
+                    Intent(
+                      android.provider.Settings
+                        .ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION,
+                      Uri.parse("package:${context.packageName}"),
+                    ),
+                  )
+                } catch (_: Exception) {
+                  Toast.makeText(
+                    context,
+                    "Open Settings > Apps > mpvKt to allow it",
+                    Toast.LENGTH_SHORT,
+                  ).show()
+                }
+              },
+            )
+          }
           val verboseLogging by preferences.verboseLogging.collectAsState()
           SwitchPreference(
             value = verboseLogging,

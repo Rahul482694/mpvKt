@@ -1,0 +1,1 @@
+Optional all-files access like VLC (Android 11+): opt in from Settings > Advanced or a file's menu and Delete/Rename work without Android asking per file; never requested on launch, and Android 10 keeps the per-file Allow flow. The HQ quality button now shows only for yt-dlp streams (YouTube etc. with selectable heights), not for local files or direct links.
