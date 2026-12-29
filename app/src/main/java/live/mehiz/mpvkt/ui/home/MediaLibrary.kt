@@ -363,14 +363,14 @@ internal fun MediaLibrary(modifier: Modifier = Modifier) {
     return true
   }
 
-  doDelete = { item ->
+  doDelete = delete@{ item ->
     // Android 10 without write permission: ask once, then continue.
     if (Build.VERSION.SDK_INT == Build.VERSION_CODES.Q && !hasBroadAccess() &&
       item.filePath != null
     ) {
       pendingWriteDelete = item
       writePermissionLauncher.launch(Manifest.permission.WRITE_EXTERNAL_STORAGE)
-      return
+      return@delete
     }
     scope.launch {
       val gone = withContext(Dispatchers.IO) {
