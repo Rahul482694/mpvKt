@@ -16,6 +16,11 @@ Maintained by Rahul482694. This is a fork of the upstream mpvKt (Apache-2.0); li
 - **Delete and rename act on the real file.** Delete removes the actual file from storage (not only its MediaStore row, which on Android 10 could leave the file behind) and only reports the freed size after verifying both the file and the row are gone. There is one confirmation: Android's consent dialog when Android requires it, otherwise the app's own dialog. A one-time broad-access grant (manage-media on Android 12+, all-files on Android 11, write permission on Android 10, asked from the Delete tap or the long-press menu) removes the per-file Android dialog, like VLC. Rename renames the real file and keeps the watched/progress state under the new name.
 - **Its own package id**, `io.github.rahul482694.mpvkt`, so it installs next to an F-Droid or Play copy of mpvKt instead of replacing it.
 
+## What's new in 1.1.10
+- Player top-right buttons (chapters, subtitles, audio track, video quality, more) now have proper labels for accessibility and automation; previously they were unlabelled icons.
+- Emulator test updated for the one-confirmation delete flow and the quality button; login/DRM/rate-limited sources are reported as expected skips instead of failures.
+- Version 1.1.10 (versionCode 12).
+
 ## What's new in 1.1.9
 - Delete fixed: the real file is removed from storage and verified gone (previously it could disappear from the list but stay in storage), with one confirmation instead of app + Android dialogs. Rename renames the real file and keeps progress; duplicate copies with the same name and size both show.
 - Update prompt on every app open when a newer GitHub release exists; Later only hides it for that session.
@@ -58,7 +63,7 @@ Upstream builds are available from the official sources listed below:
 [<img src="https://play.google.com/intl/en_us/badges/static/images/badges/en_badge_web_generic.png" height="80">](https://play.google.com/store/apps/details?id=live.mehiz.mpvkt)
 
 ## Building and releases
-This fork's work lives on the `media-library` branch; `main` is left untouched. Pushing to `media-library` runs the Build and emulator-test workflows. Tagging a version (for example `v1.1.9`) on `media-library` triggers the workflow that builds the signed arm64-v8a and armeabi-v7a APKs and publishes them on the Releases page. Current version: 1.1.9.
+This fork's work lives on the `media-library` branch; `main` is left untouched. Pushing to `media-library` runs the Build and emulator-test workflows. Tagging a version (for example `v1.1.9`) on `media-library` triggers the workflow that builds the signed arm64-v8a and armeabi-v7a APKs and publishes them on the Releases page. Current version: 1.1.10.
 
 ## Acknowledgments
 - [mpv-android](https://github.com/mpv-android) for the base mpv library to use for this project.

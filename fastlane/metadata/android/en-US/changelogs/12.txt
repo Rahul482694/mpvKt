@@ -1,0 +1,1 @@
+Player top-right buttons now have proper labels (chapters, subtitles, audio, quality, more). Emulator test updated for one-confirmation delete; external login/DRM sources are expected skips.

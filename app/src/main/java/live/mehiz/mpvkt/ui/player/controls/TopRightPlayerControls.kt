@@ -48,25 +48,30 @@ fun TopRightPlayerControls(
     if (isChaptersVisible) {
       ControlsButton(
         Icons.Default.Bookmarks,
+        title = "Chapters",
         onClick = onChaptersClick,
       )
     }
     ControlsButton(
       Icons.Default.Subtitles,
+      title = "Subtitles",
       onClick = onSubtitlesClick,
       onLongClick = onSubtitlesLongClick,
     )
     ControlsButton(
       Icons.Default.Audiotrack,
+      title = "Audio track",
       onClick = onAudioClick,
       onLongClick = onAudioLongClick,
     )
     ControlsButton(
       Icons.Default.HighQuality,
+      title = "Video quality",
       onClick = onQualityClick,
     )
     ControlsButton(
       Icons.Default.MoreVert,
+      title = "More",
       onClick = onMoreClick,
       onLongClick = onMoreLongClick,
     )
