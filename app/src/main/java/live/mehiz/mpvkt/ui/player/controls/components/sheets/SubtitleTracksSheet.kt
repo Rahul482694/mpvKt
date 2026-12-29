@@ -20,6 +20,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import kotlinx.collections.immutable.ImmutableList
 import live.mehiz.mpvkt.R
 import live.mehiz.mpvkt.ui.player.TrackNode
@@ -114,6 +115,9 @@ fun SubtitleTrackRow(
       title,
       fontStyle = if (selected > -1) FontStyle.Italic else FontStyle.Normal,
       fontWeight = if (selected > -1) FontWeight.ExtraBold else FontWeight.Normal,
+      maxLines = 2,
+      overflow = TextOverflow.Ellipsis,
+      modifier = Modifier.weight(1f, fill = false),
     )
     Spacer(modifier = Modifier.weight(1f))
     if (selected != -1) {

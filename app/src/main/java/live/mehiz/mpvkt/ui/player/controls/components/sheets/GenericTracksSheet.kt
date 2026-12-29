@@ -87,17 +87,42 @@ fun AddTrackRow(
   }
 }
 
+/**
+ * mpv sometimes reports a network track's title as the raw stream URL
+ * (e.g. a googlevideo query string: "webm&rqh=1&gir=yes&clen=...&sig=...").
+ * That pile of text is not a title; treat it as no title so the row falls
+ * back to a clean "Audio #1 (eng) · opus · stereo · 48 kHz" label.
+ * Human-readable titles are kept as-is.
+ */
+private fun cleanTrackTitle(raw: String?): String? {
+  val title = raw?.trim()?.takeIf { it.isNotEmpty() } ?: return null
+  val urlLike = title.contains("://") ||
+    title.contains("googlevideo", ignoreCase = true) ||
+    (title.contains('&') && title.contains('=')) ||
+    title.contains("%3", ignoreCase = true)
+  val noSpacesBlob = !title.contains(' ') && title.length > 40
+  return if (urlLike || noSpacesBlob || title.length > 80) null else title
+}
+
 @Composable
 fun getTrackTitle(track: TrackNode): String {
-  val hasTitle = !track.title.isNullOrBlank()
+  val title = cleanTrackTitle(track.title)
+  val hasTitle = title != null
   val hasLang = !track.lang.isNullOrBlank()
 
   return when {
-    hasTitle && hasLang -> stringResource(R.string.player_sheets_track_title_w_lang, track.id, track.title, track.lang)
-    hasTitle && !hasLang -> stringResource(R.string.player_sheets_track_title_wo_lang, track.id, track.title)
-    !hasTitle && hasLang -> stringResource(R.string.player_sheets_track_lang_wo_title, track.id, track.lang)
+    hasTitle && hasLang -> stringResource(R.string.player_sheets_track_title_w_lang, track.id, title, track.lang)
+    hasTitle && !hasLang -> stringResource(R.string.player_sheets_track_title_wo_lang, track.id, title)
+    !hasTitle && hasLang -> stringResource(
+      if (track.isAudio) {
+        R.string.player_sheets_chapter_title_substitute_audio
+      } else {
+        R.string.player_sheets_chapter_title_substitute_subtitle
+      },
+      track.id,
+    ) + " (${track.lang})"
     track.isSubtitle -> stringResource(R.string.player_sheets_chapter_title_substitute_subtitle, track.id)
-    track.isAudio -> stringResource(R.string.player_sheets_chapter_title_substitute_subtitle, track.id)
+    track.isAudio -> stringResource(R.string.player_sheets_chapter_title_substitute_audio, track.id)
     else -> "" // idk what to show tbh
   } + trackDetail(track)
 }

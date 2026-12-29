@@ -4,15 +4,20 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
 import kotlinx.collections.immutable.ImmutableList
 import live.mehiz.mpvkt.presentation.components.PlayerSheet
 import live.mehiz.mpvkt.ui.player.TrackNode
@@ -52,33 +57,47 @@ fun QualitySheet(
           modifier = Modifier.padding(MaterialTheme.spacing.medium),
         )
         heights.isNotEmpty() -> {
-          heights.sortedDescending().forEach { height ->
-            val selected = currentHeight != null &&
-              height == heights.filter { it <= currentHeight }.maxOrNull()
-            QualityRow(
-              label = "${height}p",
-              selected = selected,
-              onClick = { onSelectHeight(height) },
-            )
+          // Scrollable and height-capped: in landscape the full list is
+          // taller than the screen, and a plain Column overlapped rows.
+          LazyColumn(
+            modifier = Modifier.heightIn(
+              max = (LocalConfiguration.current.screenHeightDp * 0.7f).dp,
+            ),
+          ) {
+            items(heights.sortedDescending()) { height ->
+              val selected = currentHeight != null &&
+                height == heights.filter { it <= currentHeight }.maxOrNull()
+              QualityRow(
+                label = "${height}p",
+                selected = selected,
+                onClick = { onSelectHeight(height) },
+              )
+            }
           }
         }
         videoTracks.size > 1 -> {
-          videoTracks.forEach { track ->
-            val w = track.demuxW ?: 0
-            val h = track.demuxH ?: 0
-            val label = buildString {
-              if (w > 0 && h > 0) append("${minOf(w, h)}p ($w×$h)")
-              else append("Video track ${track.id}")
-              track.codec?.let { append(" · $it") }
-              (track.hlsBitrate ?: track.demuxBitrate)?.takeIf { it > 0 }?.let {
-                append(" · ${it / 1000} kbps")
+          LazyColumn(
+            modifier = Modifier.heightIn(
+              max = (LocalConfiguration.current.screenHeightDp * 0.7f).dp,
+            ),
+          ) {
+            items(videoTracks) { track ->
+              val w = track.demuxW ?: 0
+              val h = track.demuxH ?: 0
+              val label = buildString {
+                if (w > 0 && h > 0) append("${minOf(w, h)}p ($w×$h)")
+                else append("Video track ${track.id}")
+                track.codec?.let { append(" · $it") }
+                (track.hlsBitrate ?: track.demuxBitrate)?.takeIf { it > 0 }?.let {
+                  append(" · ${it / 1000} kbps")
+                }
               }
+              QualityRow(
+                label = label,
+                selected = track.isSelected,
+                onClick = { onSelectVideoTrack(track) },
+              )
             }
-            QualityRow(
-              label = label,
-              selected = track.isSelected,
-              onClick = { onSelectVideoTrack(track) },
-            )
           }
         }
         else -> Text(

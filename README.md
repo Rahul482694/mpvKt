@@ -19,6 +19,8 @@ Maintained by Rahul482694. This is a fork of the upstream mpvKt (Apache-2.0); li
 ## What's new in 1.1.10
 - Delete flow order fixed (found testing 1.1.9 on Android 10): Android's Allow dialog is now the first and only confirmation, with no error toast before it and no extra write-permission dialog; tapping Allow completes the deletion in the same flow, and only then is success reported. Previously the app tried deleting first, could remove the MediaStore row while the file stayed in storage, reported "Not deleted", and only then showed the Allow dialog.
 - Player top-right buttons (chapters, subtitles, audio track, video quality, more) now have proper labels for accessibility and automation; previously they were unlabelled icons.
+- Quality sheet is scrollable and height-capped, so in landscape every quality (2160p down to 144p) is reachable by scrolling instead of rows overlapping past the bottom of the screen.
+- Audio/subtitle track names are cleaned: when mpv reports a raw stream URL as the track title (the googlevideo query-string pile of text), the row now shows a clean label like "Audio #1 (eng) · opus · stereo · 48 kHz"; real human-readable titles are kept, and long titles ellipsize at two lines.
 - Emulator test updated for the one-confirmation delete flow and the quality button; login/DRM/rate-limited sources are reported as expected skips instead of failures.
 - Version 1.1.10 (versionCode 12).
 

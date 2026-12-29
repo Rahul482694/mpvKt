@@ -18,6 +18,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import kotlinx.collections.immutable.ImmutableList
 import live.mehiz.mpvkt.R
 import live.mehiz.mpvkt.ui.player.TrackNode
@@ -75,6 +76,8 @@ fun AudioTrackRow(title: String, isSelected: Boolean, onClick: () -> Unit, modif
       title,
       fontWeight = if (isSelected) FontWeight.ExtraBold else FontWeight.Normal,
       fontStyle = if (isSelected) FontStyle.Italic else FontStyle.Normal,
+      maxLines = 2,
+      overflow = TextOverflow.Ellipsis,
     )
   }
 }
